@@ -1,0 +1,41 @@
+# Rust
+/target/
+/src-tauri/target/
+**/*.rs.bk
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+dist/
+build/
+*.spec
+
+# Environment & Secrets
+.env
+*.pem
+*.key
+
+# Data & Models (ОБЯЗАТЕЛЬНО ИГНОРИРУЕМ, чтобы не залить БД и веса в Git)
+/data/
+data/
+*.safetensors
+*.bin
+*.onnx
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfvars
+!terraform.tfvars.example
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Custom ignore
+all_project_code.txt
