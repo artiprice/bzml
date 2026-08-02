@@ -1,0 +1,24 @@
+# Backblaze Genblaze SDK — the generative-media pipeline engine.
+# Install names use hyphens; Python imports use underscores (pip install genblaze-<name> -> import genblaze_<name>).
+# See: https://github.com/backblaze-labs/genblaze
+
+# Core pipeline SDK (Pipeline, Step, Run, Asset, Manifest, Modality, sinks, tracers).
+genblaze-core>=0.3.8
+
+# S3-compatible storage backend (Backblaze B2 / AWS / R2 / MinIO) — optional; the Rust engine owns
+# the B2 upload path, but installing this lets the worker use a sink directly if ever desired.
+genblaze-s3>=0.3.4
+
+# Provider adapters (opt-in). Each expands which models the worker can drive. Any subset works —
+# the worker probes which credentials are present at runtime and picks an available provider.
+genblaze-openai>=0.2.4          # OpenAI: Sora (video), DALL-E / gpt-image (image), TTS (audio)
+genblaze-gmicloud>=0.2.6        # GMICloud: video, image, audio (Seedance, Kling, FLUX, ElevenLabs, ...)
+genblaze-replicate>=0.2.0       # Replicate: Flux, SDXL, etc. (image)
+genblaze-elevenlabs>=0.2.0      # ElevenLabs: TTS + sound effects (audio)
+genblaze-google>=0.2.0          # Google: Veo (video), Imagen (image)
+genblaze-runway>=0.2.3          # Runway: Gen-4 (video)
+genblaze-luma>=0.2.3            # Luma: Dream Machine (video)
+genblaze-stability-audio>=0.2.0 # Stability AI: Stable Audio (music)
+
+# Media utilities used by the worker for local file handling.
+Pillow>=10.0.0
