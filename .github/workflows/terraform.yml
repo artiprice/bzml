@@ -23,9 +23,9 @@ defaults:
 
 env:
   # Backblaze B2 provider reads these from the environment. Set them as repository secrets:
-  #   B2_MASTER_KEY_ID, B2_MASTER_APPLICATION_KEY  (and optionally TF_VAR_bucket_name)
-  TF_VAR_b2_master_key_id: ${{ secrets.B2_MASTER_KEY_ID }}
-  TF_VAR_b2_master_application_key: ${{ secrets.B2_MASTER_APPLICATION_KEY }}
+  #   B2_MASTER_KEY_ID (or TF_VAR_b2_master_key_id), B2_MASTER_APPLICATION_KEY (or TF_VAR_b2_master_application_key)
+  TF_VAR_b2_master_key_id: ${{ secrets.B2_MASTER_KEY_ID || secrets.TF_VAR_B2_MASTER_KEY_ID || secrets.TF_VAR_b2_master_key_id }}
+  TF_VAR_b2_master_application_key: ${{ secrets.B2_MASTER_APPLICATION_KEY || secrets.TF_VAR_B2_MASTER_APPLICATION_KEY || secrets.TF_VAR_b2_master_application_key }}
 
 jobs:
   terraform:
@@ -52,11 +52,13 @@ jobs:
       - name: Check for B2 credentials
         id: creds
         run: |
-          if [ -n "${{ secrets.B2_MASTER_KEY_ID }}" ] && [ -n "${{ secrets.B2_MASTER_APPLICATION_KEY }}" ]; then
+          KEY_ID="${{ secrets.B2_MASTER_KEY_ID || secrets.TF_VAR_B2_MASTER_KEY_ID || secrets.TF_VAR_b2_master_key_id }}"
+          APP_KEY="${{ secrets.B2_MASTER_APPLICATION_KEY || secrets.TF_VAR_B2_MASTER_APPLICATION_KEY || secrets.TF_VAR_b2_master_application_key }}"
+          if [ -n "$KEY_ID" ] && [ -n "$APP_KEY" ] && [[ "$KEY_ID" != your_* ]] && [[ "$APP_KEY" != your_* ]] && [ "$KEY_ID" != "your_b2_master_key_id_here" ] && [ "$APP_KEY" != "your_b2_master_application_key_here" ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::B2 credentials not configured — skipping plan/apply (validate only)."
+            echo "::notice::B2 credentials not configured or placeholder values detected — skipping plan/apply (validate only)."
           fi
 
       - name: Terraform Init (real backend)

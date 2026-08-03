@@ -40,11 +40,12 @@ EXCLUDE_FILES = {
     'flake.lock',
     'mix.lock',
 
-    # Системные и кэш файлы
+    # Системные, локальное окружение и кэш файлы
     '.DS_Store',
     'Thumbs.db',
     'desktop.ini',
     'tsconfig.tsbuildinfo',
+    '.env',
     
     # Сам итоговый файл
     OUTPUT_FILE

@@ -302,26 +302,44 @@ jobs:
     runs-on: ubuntu-latest
     if: (startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && github.event_name != 'pull_request'
     steps:
+      - name: Check for Docker Hub credentials
+        id: docker_creds
+        run: |
+          DOCKER_USER="${{ secrets.DOCKERHUB_USERNAME || secrets.DOCKER_USERNAME }}"
+          DOCKER_PASS="${{ secrets.DOCKERHUB_TOKEN || secrets.DOCKERHUB_PASSWORD || secrets.DOCKER_PASSWORD }}"
+          if [ -n "$DOCKER_USER" ] && [ -n "$DOCKER_PASS" ] && [[ "$DOCKER_USER" != your_* ]] && [[ "$DOCKER_PASS" != your_* ]] && [ "$DOCKER_USER" != "your_dockerhub_username" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+            echo "docker_user=$DOCKER_USER" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Docker Hub credentials not configured or placeholder values detected — skipping Docker Hub push."
+          fi
+
       - name: Download Docker Image Artifact
+        if: steps.docker_creds.outputs.present == 'true'
         uses: actions/download-artifact@v4
         with:
           name: bzml-docker-artifact
           path: .
 
       - name: Load Docker Image
+        if: steps.docker_creds.outputs.present == 'true'
         run: |
           gunzip -c bzml-docker.tar.gz | docker load
 
       - name: Log in to Docker Hub
+        if: steps.docker_creds.outputs.present == 'true'
         uses: docker/login-action@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          username: ${{ secrets.DOCKERHUB_USERNAME || secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN || secrets.DOCKERHUB_PASSWORD || secrets.DOCKER_PASSWORD }}
 
       - name: Tag and Push Docker Image
+        if: steps.docker_creds.outputs.present == 'true'
         run: |
           set -euo pipefail
-          DOCKER_REPO="${{ secrets.DOCKERHUB_USERNAME }}/${{ env.DOCKER_IMAGE_NAME }}"
+          DOCKER_USER="${{ steps.docker_creds.outputs.docker_user }}"
+          DOCKER_REPO="${DOCKER_USER}/${{ env.DOCKER_IMAGE_NAME }}"
 
           push_tag() {
             docker tag ${{ env.DOCKER_IMAGE_NAME }}:latest "$DOCKER_REPO:$1"

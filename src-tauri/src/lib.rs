@@ -9,7 +9,7 @@
 use std::sync::{Arc, RwLock};
 use tauri::Manager;
 use tokio::net::TcpListener;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 use bzml::batcher::DynamicBatcher;
 use bzml::cache::CacheManager;
@@ -47,31 +47,65 @@ pub fn run() {
 async fn spawn_embedded_server(
     handle: tauri::AppHandle,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    // 1. Bind to port 0 (OS automatically allocates an available free ephemeral port)
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let bound_port = listener.local_addr()?.port();
-
-    // 2. Generate secret UUID token for security isolation against external browsers
+    // 1. Generate secret UUID token for security isolation against external browsers
     let secret_token = uuid::Uuid::new_v4().to_string();
 
-    // 3. Construct the dynamic local URL with authentication query parameter
+    // 2. Initialize BZML AppState with `Some(secret_token)`
+    let app_state = init_bzml_app_state(Some(secret_token.clone())).await?;
+
+    // 3. Bind to port 0 (OS automatically allocates an available free ephemeral port)
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let bound_port = listener.local_addr()?.port();
     let dynamic_url_str = format!("http://127.0.0.1:{bound_port}/?auth={secret_token}");
+
     info!("BZML Desktop embedded Axum server listening on http://127.0.0.1:{bound_port}");
 
-    // 4. Navigate the main Tauri webview window to the dynamic server URL
-    if let Some(window) = handle.get_webview_window("main") {
-        if let Ok(url) = dynamic_url_str.parse() {
-            let _ = window.navigate(url);
+    // 4. Create router and spawn Axum HTTP server task
+    let router = create_router(app_state);
+    tokio::spawn(async move {
+        if let Err(e) = axum::serve(listener, router).await {
+            error!("Axum server error in Tauri desktop runtime: {e}");
         }
+    });
+
+    // 5. Verify server binding readiness by actively probing TCP socket acceptance before webview navigation
+    let mut server_ready = false;
+    for _ in 0..40 {
+        if tokio::net::TcpStream::connect(("127.0.0.1", bound_port))
+            .await
+            .is_ok()
+        {
+            server_ready = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
 
-    // 5. Initialize BZML AppState with `Some(secret_token)`
-    let app_state = init_bzml_app_state(Some(secret_token)).await?;
+    if !server_ready {
+        warn!("Embedded Axum server binding probe timed out, proceeding with webview navigation");
+    } else {
+        info!("Confirmed embedded Axum server binding readiness on 127.0.0.1:{bound_port}");
+    }
 
-    // 6. Serve Axum router on the bound listener
-    let router = create_router(app_state);
-    axum::serve(listener, router).await?;
+    // 6. Navigate the main Tauri webview window to the dynamic local server URL with retries
+    let target_url: tauri::Url = dynamic_url_str.parse()?;
 
+    for attempt in 1..=10 {
+        if let Some(window) = handle.get_webview_window("main") {
+            info!("Navigating main webview window to local server URL (attempt {attempt})");
+            if let Err(e) = window.navigate(target_url.clone()) {
+                error!("Failed to navigate main webview window on attempt {attempt}: {e}");
+            } else {
+                let _ = window.show();
+                let _ = window.set_focus();
+                info!("Successfully navigated main webview window to embedded Axum server");
+                return Ok(());
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    error!("Failed to locate or navigate webview window 'main'");
     Ok(())
 }
 

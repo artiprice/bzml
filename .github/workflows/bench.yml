@@ -46,6 +46,18 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
+      - name: Sanitize environment
+        run: |
+          # Ensure placeholder credentials (starting with your_ or equaling placeholder defaults)
+          # are stripped from the environment so benchmark executions remain isolated and clean.
+          for var in B2_KEY_ID B2_APP_KEY B2_APPLICATION_KEY B2_MASTER_KEY_ID B2_MASTER_APPLICATION_KEY DOCKERHUB_USERNAME DOCKERHUB_TOKEN; do
+            val="${!var:-}"
+            if [[ "$val" == your_* ]] || [ "$val" = "your_b2_key_id_here" ] || [ "$val" = "your_b2_master_key_id_here" ]; then
+              echo "Unsetting placeholder env var: $var"
+              unset "$var"
+            fi
+          done
+
       # On PR/push, keep it quick (short measurement + warm-up) so it doesn't dominate CI time.
       # A manual dispatch with `full=true` runs the default (longer, more accurate) settings.
       - name: Run benchmarks (quick)

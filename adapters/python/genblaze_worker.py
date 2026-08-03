@@ -57,6 +57,23 @@ def _try_import(module: str, names: tuple[str, ...]):
         return {}
 
 
+def _is_valid_credential(val: str | None) -> bool:
+    """Returns True if val is non-empty and does not contain standard placeholder strings."""
+    if not val:
+        return False
+    trimmed = val.strip().lower()
+    if (
+        not trimmed
+        or trimmed.startswith("your_")
+        or trimmed.startswith("your-")
+        or trimmed.startswith("<")
+        or "placeholder" in trimmed
+        or "change_me" in trimmed
+    ):
+        return False
+    return True
+
+
 def build_step(transformation: str, output_dir: str, custom_api_key: str | None):
     """Selects a concrete Genblaze provider + model for the requested transformation.
 
@@ -71,7 +88,7 @@ def build_step(transformation: str, output_dir: str, custom_api_key: str | None)
         runway = _try_import("genblaze_runway", ("RunwayProvider",))
         luma = _try_import("genblaze_luma", ("LumaProvider",))
 
-        if "SoraProvider" in openai and os.getenv("OPENAI_API_KEY"):
+        if "SoraProvider" in openai and _is_valid_credential(os.getenv("OPENAI_API_KEY")):
             return (
                 "OpenAI Sora",
                 openai["SoraProvider"](output_dir=output_dir),
@@ -85,7 +102,7 @@ def build_step(transformation: str, output_dir: str, custom_api_key: str | None)
                 720,
                 5,
             )
-        if "GMICloudVideoProvider" in gmi and (os.getenv("GMI_API_KEY") or custom_api_key):
+        if "GMICloudVideoProvider" in gmi and (_is_valid_credential(os.getenv("GMI_API_KEY")) or _is_valid_credential(custom_api_key)):
             return (
                 "GMI Cloud Video",
                 gmi["GMICloudVideoProvider"](output_dir=output_dir, api_key=custom_api_key),
@@ -99,7 +116,7 @@ def build_step(transformation: str, output_dir: str, custom_api_key: str | None)
                 720,
                 5,
             )
-        if "RunwayProvider" in runway and os.getenv("RUNWAYML_API_SECRET"):
+        if "RunwayProvider" in runway and _is_valid_credential(os.getenv("RUNWAYML_API_SECRET")):
             return (
                 "Runway Gen-4",
                 runway["RunwayProvider"](output_dir=output_dir),
@@ -113,7 +130,7 @@ def build_step(transformation: str, output_dir: str, custom_api_key: str | None)
                 720,
                 5,
             )
-        if "LumaProvider" in luma and os.getenv("LUMAAI_API_KEY"):
+        if "LumaProvider" in luma and _is_valid_credential(os.getenv("LUMAAI_API_KEY")):
             return (
                 "Luma Dream Machine",
                 luma["LumaProvider"](output_dir=output_dir),
@@ -139,7 +156,7 @@ def build_step(transformation: str, output_dir: str, custom_api_key: str | None)
         openai = _try_import("genblaze_openai", ("OpenAITTSProvider",))
         gmi = _try_import("genblaze_gmicloud", ("GMICloudAudioProvider",))
 
-        if "ElevenLabsTTSProvider" in eleven and os.getenv("ELEVENLABS_API_KEY"):
+        if "ElevenLabsTTSProvider" in eleven and _is_valid_credential(os.getenv("ELEVENLABS_API_KEY")):
             return (
                 "ElevenLabs TTS",
                 eleven["ElevenLabsTTSProvider"](output_dir=output_dir),
@@ -153,7 +170,7 @@ def build_step(transformation: str, output_dir: str, custom_api_key: str | None)
                 None,
                 10,
             )
-        if "OpenAITTSProvider" in openai and os.getenv("OPENAI_API_KEY"):
+        if "OpenAITTSProvider" in openai and _is_valid_credential(os.getenv("OPENAI_API_KEY")):
             return (
                 "OpenAI TTS",
                 openai["OpenAITTSProvider"](output_dir=output_dir),
@@ -167,7 +184,7 @@ def build_step(transformation: str, output_dir: str, custom_api_key: str | None)
                 None,
                 10,
             )
-        if "StabilityAudioProvider" in stability and os.getenv("STABILITY_API_KEY"):
+        if "StabilityAudioProvider" in stability and _is_valid_credential(os.getenv("STABILITY_API_KEY")):
             return (
                 "Stability Audio",
                 stability["StabilityAudioProvider"](output_dir=output_dir),
@@ -181,7 +198,7 @@ def build_step(transformation: str, output_dir: str, custom_api_key: str | None)
                 None,
                 20,
             )
-        if "GMICloudAudioProvider" in gmi and (os.getenv("GMI_API_KEY") or custom_api_key):
+        if "GMICloudAudioProvider" in gmi and (_is_valid_credential(os.getenv("GMI_API_KEY")) or _is_valid_credential(custom_api_key)):
             return (
                 "GMI Cloud Audio",
                 gmi["GMICloudAudioProvider"](output_dir=output_dir, api_key=custom_api_key),
@@ -213,7 +230,7 @@ def build_step(transformation: str, output_dir: str, custom_api_key: str | None)
     replicate = _try_import("genblaze_replicate", ("ReplicateProvider",))
     google = _try_import("genblaze_google", ("GoogleImageProvider",))
 
-    if "DalleProvider" in openai and os.getenv("OPENAI_API_KEY"):
+    if "DalleProvider" in openai and _is_valid_credential(os.getenv("OPENAI_API_KEY")):
         return (
             "OpenAI DALL·E 3",
             openai["DalleProvider"](output_dir=output_dir),
@@ -227,7 +244,7 @@ def build_step(transformation: str, output_dir: str, custom_api_key: str | None)
             height,
             None,
         )
-    if "GMICloudImageProvider" in gmi and (os.getenv("GMI_API_KEY") or custom_api_key):
+    if "GMICloudImageProvider" in gmi and (_is_valid_credential(os.getenv("GMI_API_KEY")) or _is_valid_credential(custom_api_key)):
         return (
             "GMI Cloud FLUX",
             gmi["GMICloudImageProvider"](output_dir=output_dir, api_key=custom_api_key),
@@ -241,7 +258,7 @@ def build_step(transformation: str, output_dir: str, custom_api_key: str | None)
             height,
             None,
         )
-    if "ReplicateProvider" in replicate and (os.getenv("REPLICATE_API_TOKEN") or custom_api_key):
+    if "ReplicateProvider" in replicate and (_is_valid_credential(os.getenv("REPLICATE_API_TOKEN")) or _is_valid_credential(custom_api_key)):
         return (
             "Replicate FLUX",
             replicate["ReplicateProvider"](output_dir=output_dir, api_token=custom_api_key),
@@ -255,7 +272,7 @@ def build_step(transformation: str, output_dir: str, custom_api_key: str | None)
             height,
             None,
         )
-    if "GoogleImageProvider" in google and os.getenv("GEMINI_API_KEY"):
+    if "GoogleImageProvider" in google and _is_valid_credential(os.getenv("GEMINI_API_KEY")):
         return (
             "Google Imagen",
             google["GoogleImageProvider"](output_dir=output_dir),
@@ -314,7 +331,7 @@ def main() -> None:
         sys.exit(2)
 
     child_asset_id = f"gen_{args.asset_id}_{int(start_time)}"
-    bucket = args.bucket or os.getenv("B2_BUCKET_NAME") or os.getenv("B2_BUCKET") or "bzml-media-bucket"
+    bucket = args.bucket or os.getenv("B2_BUCKET_NAME") or os.getenv("B2_BUCKET") or "bzml-media-bucket-prod"
     output_dir = os.path.join("/tmp", f"genblaze_{child_asset_id}")
     os.makedirs(output_dir, exist_ok=True)
 

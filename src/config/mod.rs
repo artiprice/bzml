@@ -41,7 +41,7 @@ pub fn init() -> Result<&'static Settings, ConfigError> {
             .ok_or(ConfigError::InitializationFailed(
                 "Failed to retrieve reference immediately following OnceLock initialization",
             )),
-        Err(_) => Err(ConfigError::AlreadyInitialized),
+        Err(_) => GLOBAL_SETTINGS.get().ok_or(ConfigError::AlreadyInitialized),
     }
 }
 

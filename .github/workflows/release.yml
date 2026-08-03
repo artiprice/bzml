@@ -78,7 +78,19 @@ jobs:
           fi
           echo "path=release_body.md" >> "$GITHUB_OUTPUT"
 
+      - name: Check release token credentials
+        id: release_creds
+        run: |
+          TOKEN="${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}"
+          if [ -n "$TOKEN" ] && [[ "$TOKEN" != your_* ]] && [ "$TOKEN" != "your_github_token_here" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Release token is missing or placeholder value detected — skipping GitHub Release creation."
+          fi
+
       - name: Create or update GitHub Release
+        if: steps.release_creds.outputs.present == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
@@ -88,4 +100,4 @@ jobs:
           draft: false
           generate_release_notes: true
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}

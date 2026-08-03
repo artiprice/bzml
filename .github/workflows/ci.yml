@@ -67,7 +67,22 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
       - name: Run tests
-        run: cargo test --all --verbose
+        env:
+          BZML_TEST_LIVE_B2: ${{ secrets.BZML_TEST_LIVE_B2 }}
+          B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APP_KEY: ${{ secrets.B2_APP_KEY || secrets.B2_APPLICATION_KEY }}
+          B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY || secrets.B2_APP_KEY }}
+          B2_BUCKET_NAME: ${{ secrets.B2_BUCKET_NAME }}
+          B2_ENDPOINT_URL: ${{ secrets.B2_ENDPOINT_URL }}
+          B2_REGION: ${{ secrets.B2_REGION }}
+        run: |
+          if [ -z "$B2_KEY_ID" ] || [ -z "$B2_APP_KEY" ] || [[ "$B2_KEY_ID" == your_* ]] || [[ "$B2_APP_KEY" == your_* ]] || [ "$B2_KEY_ID" = "your_b2_key_id_here" ] || [ "$B2_APP_KEY" = "your_b2_application_key_here" ]; then
+            if [ -n "$BZML_TEST_LIVE_B2" ]; then
+              echo "::notice::B2 credentials missing or placeholder values detected — skipping live B2 integration tests (running offline tests only)."
+            fi
+            unset BZML_TEST_LIVE_B2
+          fi
+          cargo test --all --verbose
 
   # ---------------------------------------------------------------------------
   # Debug build — a compile smoke test independent of the release packaging.

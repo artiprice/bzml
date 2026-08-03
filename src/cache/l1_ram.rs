@@ -116,17 +116,17 @@ mod tests {
         assert_eq!(cache.capacity(), 5);
 
         let asset = create_sample_asset("asset_l1");
-        cache.insert("key1", asset.clone());
+        cache.insert(asset.id.as_str(), asset.clone());
 
-        let retrieved = cache.get("key1");
+        let retrieved = cache.get("asset_l1");
         assert!(retrieved.is_some());
         assert_eq!(retrieved.unwrap().id.as_str(), "asset_l1");
 
         let by_id = cache.get_by_id(&asset.id);
         assert!(by_id.is_some());
 
-        cache.remove("key1");
-        assert!(cache.get("key1").is_none());
+        cache.remove("asset_l1");
+        assert!(cache.get("asset_l1").is_none());
     }
 
     #[test]

@@ -66,7 +66,27 @@ pub async fn tauri_security_middleware(
         return Ok(next.run(req).await);
     }
 
-    // 3. Verify authentication token in URL query parameter (?auth=secret_token)
+    // 3. Verify custom auth headers (x-bzml-auth or Authorization: Bearer <secret_token>)
+    if let Some(header_token) = req
+        .headers()
+        .get("x-bzml-auth")
+        .and_then(|h| h.to_str().ok())
+        && header_token == secret_token
+    {
+        return Ok(next.run(req).await);
+    }
+
+    if let Some(auth_header) = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        && (auth_header.strip_prefix("Bearer ") == Some(secret_token)
+            || auth_header == secret_token)
+    {
+        return Ok(next.run(req).await);
+    }
+
+    // 4. Verify authentication token in URL query parameter (?auth=secret_token)
     let uri = req.uri();
     let auth_token_in_url = uri.query().and_then(|q| {
         q.split('&').find_map(|pair| {

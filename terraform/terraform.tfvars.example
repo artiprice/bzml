@@ -1,4 +1,4 @@
-b2_master_key_id          = "your_master_key_id_here"
-b2_master_application_key = "your_master_application_key_here"
-bucket_name               = "bzml-media-bucket"
+b2_master_key_id          = "your_b2_master_key_id_here"
+b2_master_application_key = "your_b2_master_application_key_here"
+bucket_name               = "bzml-media-bucket-prod"
 b2_region                 = "eu-central-003"

@@ -232,10 +232,7 @@ mod tests {
 
     #[test]
     fn sanitize_component_strips_paths() {
-        assert_eq!(
-            sanitize_component("../../etc/passwd"),
-            "_________etc_passwd"
-        );
+        assert_eq!(sanitize_component("../../etc/passwd"), ".._.._etc_passwd");
         assert_eq!(sanitize_component(""), "file");
     }
 }

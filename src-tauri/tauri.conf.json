@@ -3,7 +3,7 @@
   "productName": "BZML Engine",
   "identifier": "com.bzml.engine",
   "build": {
-    "devUrl": "http://localhost:3000",
+    "devUrl": null,
     "frontendDist": "frontend-dist"
   },
   "app": {

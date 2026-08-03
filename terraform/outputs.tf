@@ -32,7 +32,7 @@ output "s3_endpoint_url" {
 # Convenience: a ready-to-paste .env fragment for the BZML engine. Marked sensitive because it
 # embeds the scoped application key. Retrieve with: terraform output -raw env_file_fragment
 output "env_file_fragment" {
-  value = <<-EOT
+  value       = <<-EOT
     B2_KEY_ID=${b2_application_key.bzml_scoped_app_key.application_key_id}
     B2_APP_KEY=${b2_application_key.bzml_scoped_app_key.application_key}
     B2_BUCKET_NAME=${b2_bucket.bzml_media_bucket.bucket_name}

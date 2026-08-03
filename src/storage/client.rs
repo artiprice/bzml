@@ -31,9 +31,9 @@ impl B2StorageClient {
     /// # Errors
     /// Returns [`StorageError::InvalidConfig`] if parameters are missing or invalid.
     pub fn new(config: &B2Config) -> Result<Self, StorageError> {
-        if config.key_id.trim().is_empty() || config.application_key.trim().is_empty() {
+        if is_placeholder(&config.key_id) || is_placeholder(&config.application_key) {
             return Err(StorageError::InvalidConfig(
-                "Key ID and Application Key cannot be empty".to_string(),
+                "Key ID and Application Key cannot be empty or placeholder values".to_string(),
             ));
         }
 
@@ -386,6 +386,20 @@ fn map_get_object_error<R: std::fmt::Debug + Send + Sync + 'static>(
     }
 }
 
+/// Returns true if a string is empty or contains standard placeholder values (e.g. `your_b2_key_id_here`).
+fn is_placeholder(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let lower = trimmed.to_lowercase();
+    lower.starts_with("your_")
+        || lower.starts_with("your-")
+        || lower.starts_with("<")
+        || lower.contains("placeholder")
+        || lower.contains("change_me")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,6 +409,20 @@ mod tests {
         let config = B2Config {
             key_id: "".to_string(),
             application_key: "".to_string(),
+            bucket_name: "test-bucket".to_string(),
+            endpoint_url: "s3.eu-central-003.backblazeb2.com".to_string(),
+            region: "eu-central-003".to_string(),
+        };
+
+        let res = B2StorageClient::new(&config);
+        assert!(matches!(res, Err(StorageError::InvalidConfig(_))));
+    }
+
+    #[test]
+    fn test_b2_client_placeholder_credentials_validation() {
+        let config = B2Config {
+            key_id: "your_b2_key_id_here".to_string(),
+            application_key: "your_b2_application_key_here".to_string(),
             bucket_name: "test-bucket".to_string(),
             endpoint_url: "s3.eu-central-003.backblazeb2.com".to_string(),
             region: "eu-central-003".to_string(),

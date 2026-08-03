@@ -147,6 +147,49 @@ tauri-build-appimage: tauri-deps ## Build the AppImage with the linuxdeploy stri
 tauri-build-debug: tauri-deps ## Build the Tauri desktop app (debug, faster, no installers).
 	cd $(TAURI_DIR) && $(CARGO) tauri build --debug
 
+# --- Terraform Infrastructure ------------------------------------------------
+.PHONY: terraform-fmt
+terraform-fmt: ## Format Terraform configuration files.
+	cd terraform && terraform fmt
+
+.PHONY: terraform-init
+terraform-init: ## Initialize Terraform providers and backend.
+	cd terraform && terraform init
+
+.PHONY: terraform-plan
+terraform-plan: ## Run Terraform plan reading TF_VAR_* credentials from .env.
+	@if [ -f .env ]; then \
+		set -a; . ./.env; set +a; \
+	fi; \
+	KEY="$${TF_VAR_b2_master_key_id:-}"; \
+	KEY_LOWER=$$(echo "$$KEY" | tr '[:upper:]' '[:lower:]'); \
+	case "$$KEY_LOWER" in \
+		""|your_*|your-*|\<*|*placeholder*|*change_me*) \
+			echo "Notice: Real Backblaze B2 credentials (TF_VAR_b2_master_key_id) are not configured in .env or environment."; \
+			echo "To run Terraform plan against live B2 infrastructure, set valid TF_VAR_b2_master_key_id and TF_VAR_b2_master_application_key credentials."; \
+			;; \
+		*) \
+			cd terraform && terraform plan; \
+			;; \
+	esac
+
+.PHONY: terraform-deploy
+terraform-deploy: ## Deploy Backblaze B2 infrastructure automatically from .env.
+	@if [ -f .env ]; then \
+		set -a; . ./.env; set +a; \
+	fi; \
+	KEY="$${TF_VAR_b2_master_key_id:-}"; \
+	KEY_LOWER=$$(echo "$$KEY" | tr '[:upper:]' '[:lower:]'); \
+	case "$$KEY_LOWER" in \
+		""|your_*|your-*|\<*|*placeholder*|*change_me*) \
+			echo "Notice: Real Backblaze B2 credentials (TF_VAR_b2_master_key_id) are not configured in .env or environment."; \
+			echo "To deploy infrastructure to Backblaze B2, set valid TF_VAR_b2_master_key_id and TF_VAR_b2_master_application_key credentials in .env."; \
+			;; \
+		*) \
+			cd terraform && terraform init && terraform apply -auto-approve; \
+			;; \
+	esac
+
 # --- Docker -----------------------------------------------------------------
 .PHONY: docker-build
 docker-build: build-musl ## Build the musl binary then the Docker image.

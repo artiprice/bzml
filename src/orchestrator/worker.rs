@@ -219,7 +219,7 @@ impl PythonGenblazeWorker {
         {
             return true;
         }
-        // Any provider credential in the process environment also enables cloud generation.
+        // Any real provider credential in the process environment also enables cloud generation.
         [
             "OPENAI_API_KEY",
             "GMI_API_KEY",
@@ -231,7 +231,30 @@ impl PythonGenblazeWorker {
             "STABILITY_API_KEY",
         ]
         .iter()
-        .any(|var| std::env::var(var).is_ok_and(|v| !v.trim().is_empty()))
+        .any(|var| {
+            std::env::var(var).is_ok_and(|v| {
+                let trimmed = v.trim();
+                if trimmed.is_empty() {
+                    return false;
+                }
+                let lower = trimmed.to_lowercase();
+                if lower.starts_with("your_")
+                    || lower.starts_with("your-")
+                    || lower.starts_with("<")
+                    || lower.contains("placeholder")
+                    || lower.contains("change_me")
+                    || lower == "llama-cpp"
+                    || lower == "dummy"
+                    || lower == "test"
+                {
+                    return false;
+                }
+                if *var == "OPENAI_API_KEY" && !trimmed.starts_with("sk-") {
+                    return false;
+                }
+                true
+            })
+        })
     }
 
     /// Constructs a fully qualified [`WorkerResult`] directly in Rust memory for Native Local AI
