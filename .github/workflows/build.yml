@@ -1,0 +1,230 @@
+name: Cross-Platform Build & GitHub Release
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    tags: [ "v*.*.*" ]
+  pull_request:
+    branches: [ "main", "master" ]
+
+env:
+  CARGO_TERM_COLOR: always
+  DOCKER_IMAGE_NAME: bzml
+
+permissions:
+  contents: write
+
+jobs:
+  # =========================================================
+  # Job 1: Cross-Platform Rust & Python Compilation
+  # =========================================================
+  build-cross-platform:
+    name: Build (${{ matrix.platform_name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            platform_name: Linux-x86_64
+            artifact_name: bzml-linux-x86_64
+            binary_ext: ""
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            platform_name: macOS-ARM64
+            artifact_name: bzml-macos-arm64
+            binary_ext: ""
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform_name: Windows-x86_64
+            artifact_name: bzml-windows-x86_64
+            binary_ext: ".exe"
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Install musl-tools
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust Dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller Pillow
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+        shell: bash
+
+      - name: Bundle Python Worker
+        run: |
+          pyinstaller --onefile --name genblaze_worker adapters/python/genblaze_worker.py
+        shell: bash
+
+      - name: Build Rust Engine Binary
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Strip Debug Symbols
+        if: runner.os != 'Windows'
+        run: |
+          strip target/${{ matrix.target }}/release/bzml${{ matrix.binary_ext }} || true
+        shell: bash
+
+      - name: Package Release Bundle
+        run: |
+          mkdir -p release_bundle/adapters/python
+          mkdir -p release_bundle/assets
+          
+          cp target/${{ matrix.target }}/release/bzml${{ matrix.binary_ext }} release_bundle/
+          
+          if [ -f dist/genblaze_worker.exe ]; then
+            cp dist/genblaze_worker.exe release_bundle/adapters/python/
+          elif [ -f dist/genblaze_worker ]; then
+            cp dist/genblaze_worker release_bundle/adapters/python/
+          fi
+          
+          for file in .env.example README.md LICENSE-APACHE LICENSE; do
+            if [ -f "$file" ]; then cp "$file" release_bundle/; fi
+          done
+          
+          if [ -d assets ] && [ "$(ls -A assets 2>/dev/null)" ]; then
+            cp -r assets/* release_bundle/assets/
+          fi
+        shell: bash
+
+      - name: Upload Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: release_bundle/
+
+  # =========================================================
+  # Job 2 (Parallel): Publish Official GitHub Release
+  # =========================================================
+  create-github-release:
+    name: Publish Official GitHub Release
+    needs: build-cross-platform
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+
+    steps:
+      - name: Download All Platform Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: ./artifacts
+
+      - name: Package ZIP Archives
+        run: |
+          mkdir -p dist_zips
+          cd artifacts
+          for dir in bzml-*; do
+            if [ -d "$dir" ]; then
+              (cd "$dir" && zip -r "../../dist_zips/${dir}.zip" .)
+            fi
+          done
+          cd ..
+        shell: bash
+
+      - name: Create or Update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist_zips/*.zip
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('BZML Engine Release ({0})', github.sha) }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('release-{0}', github.sha) }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # =========================================================
+  # Job 3 (Parallel): Build Docker Image Artifact
+  # =========================================================
+  build-docker-image:
+    name: Build Docker Image
+    needs: build-cross-platform
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Download Linux Binary Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: bzml-linux-x86_64
+          path: .
+
+      - name: Set Executable Permissions
+        run: chmod +x bzml
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker Image
+        run: |
+          docker build -t ${{ env.DOCKER_IMAGE_NAME }}:latest .
+
+      - name: Save Docker Image to Tarball
+        run: |
+          docker save ${{ env.DOCKER_IMAGE_NAME }}:latest | gzip > bzml-docker.tar.gz
+
+      - name: Upload Docker Image Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bzml-docker-artifact
+          path: bzml-docker.tar.gz
+
+  # =========================================================
+  # Job 4: Push Docker Image to Docker Hub (Needs Job 3)
+  # =========================================================
+  push-to-dockerhub:
+    name: Push Image to Docker Hub
+    needs: build-docker-image
+    runs-on: ubuntu-latest
+    if: (startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && github.event_name != 'pull_request'
+    steps:
+      - name: Download Docker Image Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: bzml-docker-artifact
+          path: .
+
+      - name: Load Docker Image
+        run: |
+          gunzip -c bzml-docker.tar.gz | docker load
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Tag and Push Docker Image
+        run: |
+          DOCKER_REPO="${{ secrets.DOCKERHUB_USERNAME }}/${{ env.DOCKER_IMAGE_NAME }}"
+          
+          # Tag as latest
+          docker tag ${{ env.DOCKER_IMAGE_NAME }}:latest $DOCKER_REPO:latest
+          docker push $DOCKER_REPO:latest
+
+          # Tag with git tag version if released via tag (e.g. v1.0.0)
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/}"
+            docker tag ${{ env.DOCKER_IMAGE_NAME }}:latest $DOCKER_REPO:$VERSION
+            docker push $DOCKER_REPO:$VERSION
+          fi
