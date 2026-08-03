@@ -1,0 +1,79 @@
+name: Benchmarks
+
+# Runs the Criterion benchmark suite. On pushes/PRs to the default branch it verifies the benches
+# compile and execute (a quick run), and uploads the HTML reports as an artifact. It can also be
+# dispatched manually for a full run.
+
+on:
+  push:
+    branches: ["main", "master"]
+    paths:
+      - "src/**"
+      - "benches/**"
+      - "Cargo.toml"
+      - ".github/workflows/bench.yml"
+  pull_request:
+    branches: ["main", "master"]
+    paths:
+      - "src/**"
+      - "benches/**"
+      - "Cargo.toml"
+      - ".github/workflows/bench.yml"
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Run a full-length benchmark (slower, more samples)"
+        type: boolean
+        default: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    name: Criterion Benchmarks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      # On PR/push, keep it quick (short measurement + warm-up) so it doesn't dominate CI time.
+      # A manual dispatch with `full=true` runs the default (longer, more accurate) settings.
+      - name: Run benchmarks (quick)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.full == false }}
+        run: |
+          cargo bench --benches -- --warm-up-time 1 --measurement-time 3 --sample-size 20 \
+            | tee bench-output.txt
+
+      - name: Run benchmarks (full)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full == true }}
+        run: cargo bench --benches | tee bench-output.txt
+
+      - name: Summarize results
+        if: always()
+        run: |
+          {
+            echo "## Benchmark results"
+            echo ""
+            echo '```'
+            # Show the human-readable timing lines Criterion prints.
+            grep -E "time:|thrpt:|Benchmarking|change:" bench-output.txt || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Criterion HTML reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: criterion-reports
+          path: target/criterion/**
+          if-no-files-found: warn

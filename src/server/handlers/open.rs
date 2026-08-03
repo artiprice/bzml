@@ -13,7 +13,7 @@
 
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
@@ -37,54 +37,60 @@ pub async fn open_asset_handler(
     Path(key): Path<String>,
     Query(query): Query<ViewQuery>,
 ) -> Response {
-    let Some(storage) = state.storage() else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "No Backblaze B2 bucket is connected. Connect a bucket to view assets.",
-        )
-            .into_response();
+    // Resolve the bytes: prefer the connected B2 bucket; fall back to the on-disk local store so
+    // assets generated/uploaded while offline are still viewable.
+    let resolved: Option<(Vec<u8>, String)> = match state.storage() {
+        Some(storage) => match storage.download_object(&key).await {
+            Ok(pair) => Some(pair),
+            Err(crate::storage::StorageError::ObjectNotFound(_)) => {
+                // Not in the bucket — maybe it was created offline; try the local store.
+                state.local_store().get_blob(&key)
+            }
+            Err(e) => {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    format!("Failed to fetch asset '{key}': {e}"),
+                )
+                    .into_response();
+            }
+        },
+        None => state.local_store().get_blob(&key),
     };
 
-    match storage.download_object(&key).await {
-        Ok((bytes, content_type)) => {
-            let filename = key.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("asset");
+    let Some((bytes, content_type)) = resolved else {
+        return (StatusCode::NOT_FOUND, format!("Asset '{key}' not found")).into_response();
+    };
 
-            let is_download = matches!(
-                query.download.as_deref(),
-                Some("1") | Some("true") | Some("yes")
-            );
-            let disposition = if is_download {
-                format!("attachment; filename=\"{}\"", sanitize_filename(filename))
-            } else {
-                format!("inline; filename=\"{}\"", sanitize_filename(filename))
-            };
+    let filename = key
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("asset");
+    let is_download = matches!(
+        query.download.as_deref(),
+        Some("1") | Some("true") | Some("yes")
+    );
+    let disposition = if is_download {
+        format!("attachment; filename=\"{}\"", sanitize_filename(filename))
+    } else {
+        format!("inline; filename=\"{}\"", sanitize_filename(filename))
+    };
 
-            let mut response = Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, content_type)
-                .header(header::CONTENT_DISPOSITION, disposition)
-                // Allow the browser to range-request media (seek in video/audio).
-                .header(header::ACCEPT_RANGES, "bytes")
-                .header(header::CACHE_CONTROL, "private, max-age=60")
-                .body(Body::from(bytes))
-                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    let mut response = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::CONTENT_DISPOSITION, disposition)
+        // Allow the browser to range-request media (seek in video/audio).
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CACHE_CONTROL, "private, max-age=60")
+        .body(Body::from(bytes))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
 
-            // Belt-and-braces: ensure the content-type sticks even if the builder path changed.
-            response
-                .headers_mut()
-                .entry(header::X_CONTENT_TYPE_OPTIONS)
-                .or_insert_with(|| header::HeaderValue::from_static("nosniff"));
-            response
-        }
-        Err(crate::storage::StorageError::ObjectNotFound(_)) => {
-            (StatusCode::NOT_FOUND, format!("Asset '{key}' not found")).into_response()
-        }
-        Err(e) => (
-            StatusCode::BAD_GATEWAY,
-            format!("Failed to fetch asset '{key}': {e}"),
-        )
-            .into_response(),
-    }
+    response
+        .headers_mut()
+        .entry(header::X_CONTENT_TYPE_OPTIONS)
+        .or_insert_with(|| header::HeaderValue::from_static("nosniff"));
+    response
 }
 
 /// Strips characters that would break a `Content-Disposition` filename or enable header injection.

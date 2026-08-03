@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use fjall::{Database, Keyspace, KeyspaceCreateOptions, PersistMode};
 
 use super::error::CacheError;
+use crate::domain::Asset;
 use crate::domain::model_registry::{ModelEntry, ModelStatus, ModelTargetKind};
 use crate::domain::model_registry_default::default_model_presets;
-use crate::domain::Asset;
 
 /// Persistent L2 storage backed by `fjall` LSM-tree KV database.
 #[derive(Clone)]
@@ -30,15 +30,15 @@ impl L2DiskCache {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, CacheError> {
         let db_path = path.as_ref().to_path_buf();
 
-        if let Some(parent) = db_path.parent() {
-            if !parent.exists() {
-                std::fs::create_dir_all(parent).map_err(|e| {
-                    CacheError::InvalidPath(format!(
-                        "Failed to create cache directory structure '{}': {e}",
-                        parent.display()
-                    ))
-                })?;
-            }
+        if let Some(parent) = db_path.parent()
+            && !parent.exists()
+        {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                CacheError::InvalidPath(format!(
+                    "Failed to create cache directory structure '{}': {e}",
+                    parent.display()
+                ))
+            })?;
         }
 
         let database = Database::builder(&db_path).open().map_err(|e| {
@@ -338,5 +338,119 @@ impl std::fmt::Debug for L2DiskCache {
         f.debug_struct("L2DiskCache")
             .field("path", &self.path)
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{AssetId, AssetKind, AssetMetadata, ModelClass};
+    use tempfile::tempdir;
+
+    const TEST_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+    fn create_test_asset(id: &str) -> Asset {
+        Asset {
+            id: AssetId::new(id).unwrap(),
+            b2_bucket: "test-bucket".to_string(),
+            b2_key: format!("raw/{id}.png"),
+            filename: format!("{id}.png"),
+            kind: AssetKind::Image,
+            metadata: AssetMetadata::new(
+                Some(1920),
+                Some(1080),
+                None,
+                "image/png",
+                4096,
+                TEST_SHA256,
+            )
+            .unwrap(),
+            created_at_unix_timestamp: 1700000000,
+        }
+    }
+
+    #[test]
+    fn test_l2_disk_cache_basic_kv_operations() {
+        let dir = tempdir().unwrap();
+        let cache = L2DiskCache::open(dir.path().join("fjall_l2")).unwrap();
+        assert_eq!(cache.path(), dir.path().join("fjall_l2"));
+
+        let asset1 = create_test_asset("ast_1");
+        cache.insert("key_1", &asset1).unwrap();
+
+        let retrieved = cache.get("key_1").unwrap();
+        assert!(retrieved.is_some());
+        assert_eq!(retrieved.unwrap().id.as_str(), "ast_1");
+
+        let all = cache.load_all().unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].0, "key_1");
+
+        cache.sync().unwrap();
+
+        cache.remove("key_1").unwrap();
+        assert!(cache.get("key_1").unwrap().is_none());
+    }
+
+    #[test]
+    fn test_l2_disk_cache_model_crud_and_unique_constraint() {
+        let dir = tempdir().unwrap();
+        let cache = L2DiskCache::open(dir.path().join("fjall_models")).unwrap();
+
+        let entry1 = ModelEntry {
+            id: "mdl_01".to_string(),
+            name: "Unique Model Alpha".to_string(),
+            class: ModelClass::TextToImage,
+            kind: ModelTargetKind::LocalHuggingFace {
+                repo_id: "acme/alpha".to_string(),
+                local_path: None,
+            },
+            status: ModelStatus::NotDownloaded,
+            registered_at_unix: 1700000000,
+        };
+
+        cache.save_model(&entry1).unwrap();
+
+        let fetched = cache.get_model("mdl_01").unwrap();
+        assert!(fetched.is_some());
+        assert_eq!(fetched.unwrap().name, "Unique Model Alpha");
+
+        // Attempting to register another model with the same name (case-insensitive) must fail
+        let duplicate_entry = ModelEntry {
+            id: "mdl_02".to_string(),
+            name: "unique model alpha".to_string(),
+            class: ModelClass::TextToImage,
+            kind: ModelTargetKind::ExternalApi {
+                endpoint_url: "https://api.example.com".to_string(),
+                api_key: None,
+            },
+            status: ModelStatus::Ready,
+            registered_at_unix: 1700000000,
+        };
+
+        let err = cache.save_model(&duplicate_entry);
+        assert!(matches!(err, Err(CacheError::L2StorageError(_))));
+
+        let models = cache.list_models().unwrap();
+        assert_eq!(models.len(), 1);
+
+        cache.delete_model("mdl_01").unwrap();
+        assert!(cache.get_model("mdl_01").unwrap().is_none());
+    }
+
+    #[test]
+    fn test_seed_defaults_and_sync_paths() {
+        let dir = tempdir().unwrap();
+        let cache = L2DiskCache::open(dir.path().join("fjall_seed")).unwrap();
+
+        let seeded = cache.seed_default_models_if_empty().unwrap();
+        assert!(seeded > 0);
+
+        // Seeding a second time should return 0
+        let reseed = cache.seed_default_models_if_empty().unwrap();
+        assert_eq!(reseed, 0);
+
+        let count = cache.verify_and_sync_model_paths().unwrap();
+        assert_eq!(count, 0); // No state changes for non-existent local paths
     }
 }

@@ -13,6 +13,8 @@
 
 pub mod client;
 pub mod error;
+pub mod local_store;
+pub mod registry;
 
 use std::sync::Arc;
 
@@ -20,6 +22,8 @@ use arc_swap::ArcSwap;
 
 pub use client::B2StorageClient;
 pub use error::StorageError;
+pub use local_store::LocalStore;
+pub use registry::{ConnectionEntry, ConnectionId, ConnectionInfo, ConnectionRegistry};
 
 /// Shared, hot-swappable handle to the current Backblaze B2 storage client.
 ///

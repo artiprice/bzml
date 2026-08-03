@@ -3,7 +3,7 @@
 //! Contains configuration structures, `std::env` parsers, custom debug redactors,
 //! and strict validation handlers for the BZML system.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 use std::fmt;
 use std::path::PathBuf;
@@ -380,21 +380,6 @@ impl WorkerConfig {
 
 // === Panic-Free Environment Parsing Helpers ===
 
-fn parse_env_string(var_name: &'static str) -> Result<String, ConfigError> {
-    match std::env::var(var_name) {
-        Ok(val) if !val.trim().is_empty() => Ok(val),
-        Ok(_) => Err(ConfigError::InvalidValue {
-            var: var_name,
-            reason: "Variable consists solely of whitespace".to_string(),
-        }),
-        Err(std::env::VarError::NotPresent) => Err(ConfigError::MissingEnvVar(var_name)),
-        Err(std::env::VarError::NotUnicode(_)) => Err(ConfigError::InvalidValue {
-            var: var_name,
-            reason: "Environment variable value is not valid UTF-8".to_string(),
-        }),
-    }
-}
-
 fn parse_env_string_or_default(var_name: &'static str, default: &'static str) -> String {
     match std::env::var(var_name) {
         Ok(val) if !val.trim().is_empty() => val,
@@ -430,6 +415,7 @@ where
 // === UNIT TESTS ===
 
 #[cfg(test)]
+#[allow(unsafe_code)]
 mod tests {
     use super::*;
 
@@ -450,11 +436,13 @@ mod tests {
 
     #[test]
     fn test_bucket_name_bounds_and_format_validation() {
-        std::env::set_var("B2_KEY_ID", "valid_key_id");
-        std::env::set_var("B2_APPLICATION_KEY", "valid_secret");
+        unsafe {
+            std::env::set_var("B2_KEY_ID", "valid_key_id");
+            std::env::set_var("B2_APPLICATION_KEY", "valid_secret");
 
-        // Test name too short
-        std::env::set_var("B2_BUCKET_NAME", "ab");
+            // Test name too short
+            std::env::set_var("B2_BUCKET_NAME", "ab");
+        }
         let res_short = B2Config::parse_from_env();
         assert!(matches!(
             res_short,
@@ -465,7 +453,9 @@ mod tests {
         ));
 
         // Test invalid uppercase characters
-        std::env::set_var("B2_BUCKET_NAME", "Invalid_Upper_Bucket");
+        unsafe {
+            std::env::set_var("B2_BUCKET_NAME", "Invalid_Upper_Bucket");
+        }
         let res_char = B2Config::parse_from_env();
         assert!(matches!(
             res_char,
@@ -476,14 +466,18 @@ mod tests {
         ));
 
         // Test valid bucket name
-        std::env::set_var("B2_BUCKET_NAME", "valid-bucket-name-123");
+        unsafe {
+            std::env::set_var("B2_BUCKET_NAME", "valid-bucket-name-123");
+        }
         let res_ok = B2Config::parse_from_env();
         assert!(res_ok.is_ok());
     }
 
     #[test]
     fn test_server_port_bounds_validation() {
-        std::env::set_var("SERVER_PORT", "0");
+        unsafe {
+            std::env::set_var("SERVER_PORT", "0");
+        }
         let res = ServerConfig::parse_from_env();
         assert!(matches!(
             res,
@@ -493,14 +487,18 @@ mod tests {
             })
         ));
 
-        std::env::set_var("SERVER_PORT", "8080");
+        unsafe {
+            std::env::set_var("SERVER_PORT", "8080");
+        }
         let res_ok = ServerConfig::parse_from_env();
         assert_eq!(res_ok.unwrap().port, 8080);
     }
 
     #[test]
     fn test_cache_config_bounds_validation() {
-        std::env::set_var("CACHE_BATCH_WINDOW_MS", "0");
+        unsafe {
+            std::env::set_var("CACHE_BATCH_WINDOW_MS", "0");
+        }
         let res_zero = CacheConfig::parse_from_env();
         assert!(matches!(
             res_zero,
@@ -510,7 +508,9 @@ mod tests {
             })
         ));
 
-        std::env::set_var("CACHE_BATCH_WINDOW_MS", "50");
+        unsafe {
+            std::env::set_var("CACHE_BATCH_WINDOW_MS", "50");
+        }
         let res_ok = CacheConfig::parse_from_env();
         assert_eq!(res_ok.unwrap().batch_window_ms, 50);
     }

@@ -19,17 +19,21 @@ pub mod sync;
 pub mod transform;
 pub mod upload;
 
-pub use connection::{connect_bucket_handler, connection_status_handler};
+pub use connection::{
+    activate_connection_handler, connect_bucket_handler, connection_status_handler,
+    disconnect_connection_handler, list_connections_handler,
+};
 pub use delete::delete_asset_handler;
 pub use health::health_handler;
 pub use index::index_handler;
 pub use lineage::lineage_handler;
 pub use models::{
-    add_model_handler, delete_model_handler, get_model_manager_handler, trigger_download_handler,
+    add_model_handler, delete_model_handler, get_model_manager_handler, list_models_json_handler,
+    model_status_handler, trigger_download_handler,
 };
 pub use open::open_asset_handler;
 pub use search::search_handler;
-pub use settings::update_settings_handler;
+pub use settings::{get_settings_handler, update_settings_handler};
 pub use sync::sync_bucket_handler;
 pub use transform::transform_handler;
 pub use upload::upload_asset_handler;

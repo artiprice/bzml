@@ -15,7 +15,7 @@ pub fn default_model_presets(created_at_unix: u64) -> Vec<ModelEntry> {
         // =========================================================================
         // 1. TEXT TO IMAGE (Generative Diffusion Models & Accelerated Utilities)
         // =========================================================================
-        
+
         // Primary 1-Step CPU Local T2I Engine (~700MB)
         ModelEntry {
             id: "preset_sdxs_512".to_string(),
@@ -136,7 +136,6 @@ pub fn default_model_presets(created_at_unix: u64) -> Vec<ModelEntry> {
             status: ModelStatus::NotDownloaded,
             registered_at_unix: created_at_unix,
         },
-
         // =========================================================================
         // 2. IMAGE TO IMAGE (Outpainting & Aspect Ratio Extension)
         // =========================================================================
@@ -153,7 +152,6 @@ pub fn default_model_presets(created_at_unix: u64) -> Vec<ModelEntry> {
             status: ModelStatus::NotDownloaded,
             registered_at_unix: created_at_unix,
         },
-
         // =========================================================================
         // 3. TEXT TO SPEECH (Voiceover & Voice Creation / Qwen3-TTS Family)
         // =========================================================================
@@ -254,7 +252,6 @@ pub fn default_model_presets(created_at_unix: u64) -> Vec<ModelEntry> {
             status: ModelStatus::NotDownloaded,
             registered_at_unix: created_at_unix,
         },
-
         // =========================================================================
         // 4. VIDEO TO TEXT (Vision Captioning, OCR & Audio Transcription)
         // =========================================================================
@@ -283,7 +280,6 @@ pub fn default_model_presets(created_at_unix: u64) -> Vec<ModelEntry> {
             status: ModelStatus::NotDownloaded,
             registered_at_unix: created_at_unix,
         },
-
         // =========================================================================
         // 5. IMAGE TO VIDEO (Motion Animation & Teaser Clips)
         // =========================================================================
@@ -301,4 +297,41 @@ pub fn default_model_presets(created_at_unix: u64) -> Vec<ModelEntry> {
             registered_at_unix: created_at_unix,
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn test_default_model_presets_uniqueness_and_validity() {
+        let presets = default_model_presets(1700000000);
+        assert!(!presets.is_empty(), "default presets should not be empty");
+
+        let mut ids = HashSet::new();
+        let mut names = HashSet::new();
+
+        for model in &presets {
+            assert!(!model.id.is_empty(), "model ID must not be empty");
+            assert!(
+                ids.insert(&model.id),
+                "duplicate model ID found: {}",
+                model.id
+            );
+
+            let lower_name = model.name.to_lowercase();
+            assert!(
+                names.insert(lower_name.clone()),
+                "duplicate model name found: {}",
+                model.name
+            );
+
+            assert!(
+                ModelEntry::validate_name(&model.name).is_ok(),
+                "model name invariant failed: {}",
+                model.name
+            );
+        }
+    }
 }

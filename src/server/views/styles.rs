@@ -66,41 +66,41 @@ pub fn get_global_styles() -> &'static str {
    `prefers-color-scheme`) that sets `data-theme` on <html> before first paint — so light/dark
    is a deliberate, user-toggleable, persisted choice rather than only following the OS. */
 :root[data-theme="dark"] {
-    --background: #121214;
-    --foreground: #F2F2F3;
+    --background: #0f1013;
+    --foreground: #f3f4f6;
 
-    --card: #1A1A1D;
-    --card-foreground: #F2F2F3;
+    --card: #17181c;
+    --card-foreground: #f3f4f6;
 
-    --popover: #1A1A1D;
-    --popover-foreground: #F2F2F3;
+    --popover: #1c1d22;
+    --popover-foreground: #f3f4f6;
 
-    --primary: #D9A79D;
-    --primary-hover: #E8C9C3;
-    --primary-foreground: #2A1512;
-    --primary-subtle: #2E1D1A;
+    --primary: #e06d53;
+    --primary-hover: #e87e66;
+    --primary-foreground: #ffffff;
+    --primary-subtle: rgba(224, 109, 83, 0.18);
 
-    --secondary: #232327;
-    --secondary-foreground: #F2F2F3;
+    --secondary: #22242b;
+    --secondary-foreground: #f3f4f6;
 
-    --muted: #232327;
-    --muted-foreground: #9A9AA3;
+    --muted: #1e2026;
+    --muted-foreground: #9ca3af;
 
-    --accent: #232327;
-    --accent-foreground: #F2F2F3;
+    --accent: #23252d;
+    --accent-foreground: #f3f4f6;
 
-    --destructive: #DC5A52;
-    --destructive-foreground: #1A1112;
+    --destructive: #ef4444;
+    --destructive-foreground: #ffffff;
 
-    --border: #2A2A2F;
-    --input: #2A2A2F;
-    --ring: #D9A79D;
-    --ring-glow: rgba(217, 167, 157, 0.28);
+    --border: #282a34;
+    --input: #282a34;
+    --ring: #e06d53;
+    --ring-glow: rgba(224, 109, 83, 0.3);
 
-    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
-    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.3);
-    --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
-    --shadow-lg: 0 16px 36px rgba(0, 0, 0, 0.5), 0 4px 12px rgba(0, 0, 0, 0.35);
+    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.45);
+    --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.5);
+    --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.6);
 }
 
 /* One-time smooth cross-fade when the theme toggle flips `data-theme` — not a continuous
@@ -848,14 +848,36 @@ body {
     display: none;
 }
 
+/* Icons inside buttons must not swallow clicks: without this, a click landing on an inner <svg>
+   or <path> can become the event target and, combined with certain layouts, prevent the button's
+   onclick from behaving as expected. Forcing pointer-events to the button guarantees the action
+   fires — this is what makes the open/properties/copy icon buttons work in compact (list) mode. */
+.icon-btn svg,
+.btn svg,
+.list-actions button svg {
+    pointer-events: none;
+}
+
 .asset-grid.view-list .select-check-list {
     display: inline-flex;
     order: 0;
     flex: none;
-    position: static;
+    position: relative;
+    z-index: 25;
     opacity: 1;
     transform: none;
-    pointer-events: auto;
+    pointer-events: auto !important;
+    cursor: pointer;
+}
+
+.asset-grid.view-list .select-check-list input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    margin: 0;
+    cursor: pointer;
+    z-index: 26;
+    pointer-events: auto !important;
 }
 
 .asset-grid.view-list .asset-thumb .select-check,
@@ -865,19 +887,26 @@ body {
     display: none;
 }
 
-/* No explicit `order` here: `.list-actions` sits between `.asset-card-body` and `<form>` in
-   the markup, and with all three top-level row children left at the default order (0), plain
-   DOM order already places it exactly there. */
+/* List view action bar & all interactive row elements elevated for reliable clickability */
 .asset-grid.view-list .list-actions {
     display: flex;
     align-items: center;
     gap: 0.25rem;
     flex: none;
+    position: relative;
+    z-index: 30;
+    isolation: isolate;
+    pointer-events: auto !important;
 }
 
-.list-actions .icon-btn {
+.list-actions .icon-btn,
+.list-actions button {
     width: 1.9rem;
     height: 1.9rem;
+    position: relative;
+    z-index: 31;
+    pointer-events: auto !important;
+    cursor: pointer;
 }
 
 .list-actions .icon-btn.is-destructive:hover {
@@ -1024,6 +1053,9 @@ body {
     align-items: center;
     padding: 0.6rem 1rem;
     gap: 1rem;
+    position: relative;
+    z-index: 1;
+    pointer-events: auto !important;
 }
 
 .asset-grid.view-list .asset-card-body {
@@ -1033,6 +1065,9 @@ body {
     gap: 1rem;
     flex: 1 1 auto;
     min-width: 0;
+    position: relative;
+    z-index: 10;
+    pointer-events: auto !important;
 }
 
 .asset-grid.view-list .asset-thumb {
@@ -1041,6 +1076,10 @@ body {
     height: 3rem;
     flex: none;
     margin-bottom: 0;
+    position: relative;
+    z-index: 15;
+    pointer-events: auto !important;
+    cursor: pointer;
 }
 
 /* A 3rem thumbnail has no room for three corner buttons — keep only selection (the primary
@@ -1055,6 +1094,9 @@ body {
     flex: 1 1 auto;
     min-width: 0;
     margin-bottom: 0;
+    position: relative;
+    z-index: 15;
+    pointer-events: auto !important;
 }
 
 .asset-grid.view-list .asset-card-meta {
@@ -1064,6 +1106,9 @@ body {
     align-items: flex-end;
     gap: 0.3rem;
     margin-bottom: 0;
+    position: relative;
+    z-index: 15;
+    pointer-events: auto !important;
 }
 
 .asset-grid.view-list .asset-card form {
@@ -1076,6 +1121,18 @@ body {
     margin: 0;
     padding: 0;
     border: none;
+    position: relative;
+    z-index: 25;
+    pointer-events: auto !important;
+}
+
+.asset-grid.view-list .asset-card form select,
+.asset-grid.view-list .asset-card form button,
+.asset-grid.view-list .asset-card form input {
+    position: relative;
+    z-index: 26;
+    pointer-events: auto !important;
+    cursor: pointer;
 }
 
 .asset-grid.view-list .asset-card form select {
@@ -1174,5 +1231,173 @@ body {
 ::-webkit-scrollbar-thumb:hover {
     background: var(--muted-foreground);
 }
+
+/* ============================ EXTENDED UI: MODALS ============================ */
+#bzml-modal-root { position: relative; z-index: 60; }
+.bzml-modal-overlay {
+    position: fixed; inset: 0; z-index: 60;
+    display: flex; align-items: center; justify-content: center;
+    padding: 1rem;
+    background: rgba(0,0,0,0.5);
+    backdrop-filter: blur(4px);
+    animation: bzmlFade 0.15s var(--ease-standard);
+}
+.bzml-modal-card {
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: 0.9rem;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.35);
+    width: 100%; max-width: 30rem;
+    padding: 1.5rem;
+    animation: bzmlPop 0.18s var(--ease-standard);
+}
+.bzml-modal-title { font-size: 1.05rem; font-weight: 600; margin-bottom: 0.6rem; color: var(--foreground); }
+.bzml-modal-body { font-size: 0.85rem; color: var(--muted-foreground); line-height: 1.5; }
+.bzml-modal-actions { display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 1.4rem; }
+.bzml-form-grid { display: grid; gap: 0.35rem; margin-top: 0.4rem; }
+.bzml-field-label { font-size: 0.72rem; font-weight: 600; color: var(--muted-foreground); margin-top: 0.5rem; }
+.bzml-field-input {
+    width: 100%; padding: 0.5rem 0.7rem;
+    background: var(--muted); border: 1px solid var(--border); border-radius: 0.5rem;
+    color: var(--foreground); font-size: 0.85rem;
+}
+.bzml-field-input:focus { outline: none; border-color: var(--primary); }
+.bzml-form-status { font-size: 0.72rem; color: #f87171; margin-top: 0.6rem; min-height: 1rem; }
+
+.btn-danger {
+    display: inline-flex; align-items: center; gap: 0.4rem;
+    padding: 0.5rem 0.9rem; border-radius: 0.5rem;
+    background: #dc2626; color: #fff; font-size: 0.8rem; font-weight: 600;
+    border: 1px solid #dc2626; cursor: pointer; transition: background 0.15s var(--ease-standard);
+}
+.btn-danger:hover { background: #b91c1c; }
+
+@keyframes bzmlFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes bzmlPop { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+
+/* ============================ EXTENDED UI: DRAG-DROP UPLOAD ============================ */
+#bzml-drop-overlay {
+    position: fixed; inset: 0; z-index: 55; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(0,0,0,0.55); backdrop-filter: blur(3px);
+    pointer-events: none;
+}
+#bzml-drop-overlay.active { display: flex; }
+.bzml-drop-inner {
+    border: 2px dashed var(--primary); border-radius: 1rem;
+    padding: 3rem 4rem; text-align: center; color: #fff;
+    font-size: 1rem; font-weight: 600; background: rgba(0,0,0,0.4);
+}
+.bzml-drop-icon { font-size: 2.5rem; margin-bottom: 0.6rem; color: var(--primary); }
+
+/* ============================ EXTENDED UI: ASSET VIEWER ============================ */
+.bzml-viewer-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+.bzml-viewer-name { font-weight: 600; font-size: 0.9rem; color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bzml-viewer-tools { display: flex; gap: 0.4rem; flex-shrink: 0; }
+.bzml-modal-card:has(.bzml-viewer-media), .bzml-modal-card:has(.bzml-viewer-frame) { max-width: 56rem; }
+.bzml-viewer-media { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; border-radius: 0.6rem; }
+.bzml-viewer-frame { width: 100%; height: 70vh; border: 1px solid var(--border); border-radius: 0.6rem; background: #fff; }
+.bzml-viewer-audio { padding: 2rem; text-align: center; }
+.bzml-viewer-audio audio { width: 100%; }
+.bzml-viewer-fallback { padding: 3rem; text-align: center; color: var(--muted-foreground); font-size: 0.85rem; }
+
+/* Fullscreen viewer: the container is promoted to the browser's fullscreen element. Fill the screen
+   with a dark backdrop and scale the media up to the available space. */
+.bzml-viewer:fullscreen {
+    background: #000;
+    padding: 1rem 1.25rem;
+    display: flex;
+    flex-direction: column;
+    width: 100vw;
+    height: 100vh;
+}
+.bzml-viewer:fullscreen .bzml-viewer-media {
+    max-width: 100%;
+    max-height: calc(100vh - 4rem);
+    margin: auto;
+}
+.bzml-viewer:fullscreen .bzml-viewer-frame {
+    height: calc(100vh - 4rem);
+}
+.bzml-viewer:-webkit-full-screen {
+    background: #000;
+    width: 100vw;
+    height: 100vh;
+}
+
+/* ============================ EXTENDED UI: CONNECTION BADGE ============================ */
+.conn-badge { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.68rem; font-weight: 600; padding: 0.2rem 0.55rem; border-radius: 9999px; }
+.conn-badge::before { content: ""; width: 0.45rem; height: 0.45rem; border-radius: 9999px; background: currentColor; }
+.conn-online { color: #10b981; background: rgba(16,185,129,0.12); }
+.conn-offline { color: #94a3b8; background: rgba(148,163,184,0.12); }
+
+/* Multi-connection sidebar list items. */
+.conn-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.4rem;
+    padding: 0.35rem 0.5rem; border-radius: 0.5rem;
+    border: 1px solid transparent; transition: background 0.15s var(--ease-standard);
+}
+.conn-item:hover { background: var(--muted); }
+.conn-item-active { background: rgba(16,185,129,0.08); border-color: rgba(16,185,129,0.35); }
+.conn-item-main { display: flex; align-items: center; gap: 0.45rem; min-width: 0; flex: 1; cursor: pointer; }
+.conn-item-dot { width: 0.45rem; height: 0.45rem; border-radius: 9999px; background: var(--muted-foreground); flex-shrink: 0; }
+.conn-item-dot-on { background: #10b981; box-shadow: 0 0 6px rgba(16,185,129,0.7); }
+.conn-item-name { font-size: 0.72rem; font-weight: 500; color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conn-item-actions { display: flex; align-items: center; gap: 0.25rem; flex-shrink: 0; }
+.conn-item-badge { font-size: 9px; font-weight: 600; color: #10b981; text-transform: uppercase; letter-spacing: 0.05em; }
+.conn-item-btn {
+    font-size: 10px; padding: 0.1rem 0.4rem; border-radius: 0.35rem;
+    background: var(--muted); border: 1px solid var(--border); color: var(--muted-foreground);
+    cursor: pointer; transition: all 0.15s var(--ease-standard);
+}
+.conn-item-btn:hover { color: var(--foreground); border-color: var(--primary); }
+.conn-item-btn-danger:hover { color: #f87171; border-color: #f87171; }
+
+/* ============================ EXTENDED UI: SPLASH / BOOT ============================ */
+/* Faithful port of project(1): the canvas fills the screen and paints its own dark/light
+   background (#05060f / #f4f0ea), wordmark, streaks, ring, labels and star. This layer only
+   provides the full-screen overlay, the canvas sizing, the bottom-centre light/dark toggle
+   (styled inline by the script, matching the original), and the loading bar. */
+#bzml-splash {
+    position: fixed; inset: 0; z-index: 80;
+    background: #05060f;              /* matches the canvas dark background to avoid any flash */
+    transition: opacity 0.6s ease;
+}
+#bzml-splash.bzml-splash-hide { opacity: 0; }
+#bzml-splash-canvas {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%; display: block;
+    image-rendering: crisp-edges;
+}
+/* Bottom-centre pill toggle (positioning here; colours are set inline by the script). */
+#bzml-splash-toggle {
+    position: absolute; bottom: 1.5rem; left: 50%; transform: translateX(-50%);
+    display: inline-flex; align-items: center; gap: 0.5rem;
+    padding: 0.5rem 1rem; border-radius: 9999px;
+    font-size: 0.72rem; font-weight: 500; letter-spacing: 0.15em; text-transform: uppercase;
+    cursor: pointer; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+    transition: all 0.3s ease; z-index: 2;
+}
+/* Slim loading bar just above the toggle. */
+#bzml-splash-bar {
+    position: absolute; bottom: 4.2rem; left: 50%; transform: translateX(-50%);
+    width: 200px; height: 3px; border-radius: 9999px;
+    background: rgba(255,255,255,0.12); overflow: hidden; z-index: 2;
+}
+#bzml-splash-bar span {
+    display: block; height: 100%; width: 40%; border-radius: 9999px;
+    background: linear-gradient(90deg, rgba(255,110,40,0.4), rgba(255,110,40,1), rgba(255,110,40,0.4));
+    animation: bzmlLoad 1.1s ease-in-out infinite;
+}
+@keyframes bzmlLoad { 0% { transform: translateX(-120%); } 100% { transform: translateX(320%); } }
+
+/* ============================ EXTENDED UI: MODEL DOWNLOAD PROGRESS ============================ */
+.model-dl-progress { display: flex; align-items: center; gap: 0.4rem; min-width: 92px; }
+.model-dl-track { flex: 1; height: 5px; border-radius: 9999px; background: var(--muted); overflow: hidden; }
+.model-dl-bar {
+    height: 100%; border-radius: 9999px; background: var(--primary);
+    width: 0%; transition: width 0.4s var(--ease-standard);
+}
+.model-dl-pct { font-size: 9px; font-weight: 600; color: var(--muted-foreground); min-width: 26px; text-align: right; }
 "#
 }

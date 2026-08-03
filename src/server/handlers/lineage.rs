@@ -11,39 +11,32 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
 
+use crate::domain::LineageRecord;
 use crate::server::state::AppState;
 use crate::server::views::render_lineage_graph_modal;
 
 /// Renders the lineage modal for the asset at the given B2 key.
 ///
+/// Resolves the provenance sidecar from the connected B2 bucket, falling back to the on-disk local
+/// store for assets generated while offline.
+///
 /// # Errors
-/// Returns `503` if no bucket is connected, `404` if the asset has no provenance sidecar (e.g. an
-/// uploaded or non-generated asset), or `502` on a B2 failure.
+/// Returns `404` if the asset has no provenance sidecar (e.g. an uploaded or non-generated asset),
+/// or `502` on a B2 failure.
 pub async fn lineage_handler(State(state): State<AppState>, Path(key): Path<String>) -> Response {
-    let Some(storage) = state.storage() else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "No Backblaze B2 bucket is connected.",
-        )
-            .into_response();
+    // Try B2 first (if connected), then the local store. On any B2 miss OR error, fall back to the
+    // local mirror so generated assets always show their provenance.
+    let record: Option<LineageRecord> = match state.storage() {
+        Some(storage) => match storage.fetch_lineage(&key).await {
+            Ok(Some(record)) => Some(record),
+            Ok(None) => local_lineage(&state, &key),
+            Err(_) => local_lineage(&state, &key),
+        },
+        None => local_lineage(&state, &key),
     };
 
-    let record = match storage.fetch_lineage(&key).await {
-        Ok(Some(record)) => record,
-        Ok(None) => {
-            return (
-                StatusCode::NOT_FOUND,
-                Html(no_lineage_partial(&key)),
-            )
-                .into_response();
-        }
-        Err(e) => {
-            return (
-                StatusCode::BAD_GATEWAY,
-                format!("Failed to fetch lineage for '{key}': {e}"),
-            )
-                .into_response();
-        }
+    let Some(record) = record else {
+        return (StatusCode::NOT_FOUND, Html(no_lineage_partial(&key))).into_response();
     };
 
     // The child asset should be in the cache (it's the one whose card was clicked). The parent may
@@ -84,6 +77,12 @@ pub async fn lineage_handler(State(state): State<AppState>, Path(key): Path<Stri
             .into_response()
         }
     }
+}
+
+/// Reads and parses a lineage sidecar from the on-disk local store, if present.
+fn local_lineage(state: &AppState, key: &str) -> Option<LineageRecord> {
+    let json = state.local_store().get_lineage(key)?;
+    LineageRecord::from_json_str(&json).ok()
 }
 
 /// Small partial shown when an asset has no provenance sidecar.

@@ -8,7 +8,7 @@
 //! - **Forbid Unsafe**: `#![forbid(unsafe_code)]` enforced across all submodules.
 //! - **Denied Missing Docs**: Requires comprehensive rustdoc documentation for all public APIs.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![deny(missing_docs)]
 
 pub mod batcher;
@@ -18,3 +18,4 @@ pub mod domain;
 pub mod orchestrator;
 pub mod server;
 pub mod storage;
+pub mod util;

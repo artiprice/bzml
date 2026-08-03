@@ -15,10 +15,9 @@ use crate::batcher::DynamicBatcher;
 use crate::cache::CacheManager;
 use crate::config::Settings;
 use crate::orchestrator::PythonGenblazeWorker;
-use crate::storage::B2StorageClient;
-// Re-export the shared-storage primitives from the storage module so existing
-// `crate::server::state::{SharedStorage, new_shared_storage}` imports keep working.
-pub use crate::storage::{new_shared_storage, SharedStorage};
+use crate::storage::{B2StorageClient, ConnectionRegistry, LocalStore};
+// Re-export shared-storage/registry primitives so existing imports keep working.
+pub use crate::storage::{ConnectionEntry, ConnectionInfo, SharedStorage, new_shared_storage};
 
 /// Dynamic runtime API keys, updated live via the UI Settings modal.
 ///
@@ -68,10 +67,10 @@ impl RuntimeKeys {
     pub fn env_pairs(&self) -> Vec<(&'static str, String)> {
         let mut pairs = Vec::new();
         let mut push = |name: &'static str, value: &Option<String>| {
-            if let Some(v) = value {
-                if !v.trim().is_empty() {
-                    pairs.push((name, v.clone()));
-                }
+            if let Some(v) = value
+                && !v.trim().is_empty()
+            {
+                pairs.push((name, v.clone()));
             }
         };
         push("OPENAI_API_KEY", &self.openai_api_key);
@@ -95,10 +94,14 @@ pub struct AppState {
     pub cache: CacheManager,
     /// Dynamic request batcher for GPU/AI tasks.
     pub batcher: DynamicBatcher,
-    /// Hot-swappable Backblaze B2 S3 storage handle, shared with the batcher.
+    /// Registry of one-or-more live Backblaze B2 connections, shared with the batcher.
     ///
-    /// `None` inside the `ArcSwap` means "not connected yet" — the UI can connect a bucket live.
-    storage: SharedStorage,
+    /// Multiple buckets can be connected at once; one is marked active. Empty means "not connected
+    /// yet" — the UI can connect a bucket live.
+    connections: ConnectionRegistry,
+    /// On-disk fallback store for asset bytes + lineage when no B2 bucket is connected, so
+    /// generation, in-UI viewing, and provenance all work fully offline.
+    local_store: LocalStore,
     /// Python Genblaze worker process orchestrator.
     pub worker: PythonGenblazeWorker,
     /// Live dynamic API keys updated from the UI Settings modal.
@@ -110,14 +113,16 @@ pub struct AppState {
 impl AppState {
     /// Constructs a new `AppState` instance with all shared services.
     ///
-    /// `storage` is `Option` so the server can start with no bucket configured and be connected
-    /// later from the UI.
+    /// `connections` may start empty so the server can boot with no bucket configured and be
+    /// connected later from the UI.
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         settings: &'static Settings,
         cache: CacheManager,
         batcher: DynamicBatcher,
-        storage: SharedStorage,
+        connections: ConnectionRegistry,
+        local_store: LocalStore,
         worker: PythonGenblazeWorker,
         runtime_keys: Arc<RwLock<RuntimeKeys>>,
         tauri_secret_token: Option<String>,
@@ -126,39 +131,44 @@ impl AppState {
             settings,
             cache,
             batcher,
-            storage,
+            connections,
+            local_store,
             worker,
             runtime_keys,
             tauri_secret_token,
         }
     }
 
-    /// Returns the currently connected storage client, or `None` if no bucket is connected.
+    /// Returns the on-disk local asset store (offline fallback for bytes + lineage).
+    #[must_use]
+    pub fn local_store(&self) -> &LocalStore {
+        &self.local_store
+    }
+
+    /// Returns the registry of all live connections.
+    #[must_use]
+    pub fn connections(&self) -> &ConnectionRegistry {
+        &self.connections
+    }
+
+    /// Returns the **active** connection's storage client, or `None` if nothing is connected.
     ///
-    /// The `ArcSwap` guard derefs to `Option<B2StorageClient>`; cloning it yields an owned `Option`
-    /// (a `B2StorageClient` is a cheap `Arc`-backed handle, so this clone is inexpensive).
+    /// A `B2StorageClient` is a cheap `Arc`-backed handle, so this clone is inexpensive. Existing
+    /// handlers call this and therefore always operate on whichever connection is currently active.
     #[must_use]
     pub fn storage(&self) -> Option<B2StorageClient> {
-        let guard = self.storage.load();
-        (**guard).clone()
+        self.connections.active_client()
     }
 
-    /// Returns `true` if a bucket is currently connected.
+    /// Returns `true` if at least one bucket is connected.
     #[must_use]
     pub fn is_connected(&self) -> bool {
-        let guard = self.storage.load();
-        (**guard).is_some()
+        self.connections.is_connected()
     }
 
-    /// Atomically swaps in a new storage client (connect / reconnect from the UI).
-    pub fn set_storage(&self, client: B2StorageClient) {
-        self.storage.store(Arc::new(Some(client)));
-    }
-
-    /// The bucket name currently connected, if any.
+    /// The active connection's bucket name, if any.
     #[must_use]
     pub fn connected_bucket(&self) -> Option<String> {
-        let guard = self.storage.load();
-        (**guard).as_ref().map(|c| c.bucket_name().to_string())
+        self.connections.active_bucket()
     }
 }

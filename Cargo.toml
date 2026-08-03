@@ -1,3 +1,9 @@
+[workspace]
+members = [
+    ".",
+    "src-tauri",
+]
+
 [package]
 name = "bzml"
 version = "0.1.0"
@@ -60,3 +66,32 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The bench profile inherits from release, but Criterion/libtest require unwinding — inheriting
+# `panic = "abort"` would fail to link (`panic_unwind is not compiled with panic strategy abort`).
+# Override it back to unwind here. Keep release-level optimization for representative numbers.
+[profile.bench]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+[dev-dependencies]
+# HTTP integration testing: `tower::ServiceExt::oneshot` to drive the router, `http-body-util`
+# to aggregate response bodies.
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+
+# Benchmarking harness.
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "generation"
+harness = false
+
+[[bench]]
+name = "hashing"
+harness = false
+
+[[bench]]
+name = "connection_registry"
+harness = false

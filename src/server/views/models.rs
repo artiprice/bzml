@@ -21,8 +21,13 @@ pub fn render_model_manager_modal(models: &[ModelEntry]) -> String {
         for m in models {
             let (status_color, status_text) = match &m.status {
                 ModelStatus::Ready => ("text-emerald-500", "Ready".to_string()),
-                ModelStatus::NotDownloaded => ("text-[var(--muted-foreground)]", "Not Downloaded".to_string()),
-                ModelStatus::Downloading { progress_pct } => ("text-blue-400", format!("Downloading ({progress_pct:.1}%)")),
+                ModelStatus::NotDownloaded => (
+                    "text-[var(--muted-foreground)]",
+                    "Not Downloaded".to_string(),
+                ),
+                ModelStatus::Downloading { progress_pct } => {
+                    ("text-blue-400", format!("Downloading ({progress_pct:.1}%)"))
+                }
                 ModelStatus::MissingOrUnreachable(_) => ("text-red-400", "Missing".to_string()),
                 ModelStatus::Error(_) => ("text-red-500", "Error".to_string()),
             };
@@ -32,15 +37,51 @@ pub fn render_model_manager_modal(models: &[ModelEntry]) -> String {
                 ModelTargetKind::ExternalApi { endpoint_url, .. } => format!("API: {endpoint_url}"),
             };
 
-            // Only show the "Download" button if it is a Local HF model and is currently "Not Downloaded"
-            let download_btn = if matches!(m.status, ModelStatus::NotDownloaded) && matches!(m.kind, ModelTargetKind::LocalHuggingFace{..}) {
+            // Download button + inline progress bar. The button calls startModelDownload(), which
+            // disables it immediately (preventing a double-click double-download) and polls the
+            // status endpoint to animate the progress bar in real time.
+            let is_downloadable_local = matches!(m.kind, ModelTargetKind::LocalHuggingFace { .. });
+            let initial_pct = match &m.status {
+                ModelStatus::Downloading { progress_pct } => *progress_pct,
+                _ => 0.0,
+            };
+            let is_downloading = matches!(m.status, ModelStatus::Downloading { .. });
+            let show_download_btn = is_downloadable_local
+                && matches!(
+                    m.status,
+                    ModelStatus::NotDownloaded
+                        | ModelStatus::Error(_)
+                        | ModelStatus::MissingOrUnreachable(_)
+                );
+
+            let download_controls = if is_downloadable_local {
+                let safe_name = m.name.replace('\'', "\\'");
+                let btn_hidden = if show_download_btn {
+                    ""
+                } else {
+                    "style=\"display:none\""
+                };
+                let bar_hidden = if is_downloading {
+                    ""
+                } else {
+                    "style=\"display:none\""
+                };
                 format!(
-                    r#"<button type="button" hx-post="/api/v1/models/download/{id}" hx-swap="none" onclick="showToast('Download started for {name}...')" class="btn btn-outline text-[10px] px-2 py-1 h-6">Download</button>"#,
-                    id = m.id, name = m.name.replace('\'', "\\'")
+                    r#"<button type="button" id="dl-btn-{id}" {btn_hidden} onclick="startModelDownload('{id}', '{safe_name}')" class="btn btn-outline text-[10px] px-2 py-1 h-6">Download</button>
+                    <div id="dl-progress-{id}" class="model-dl-progress" {bar_hidden}>
+                        <div class="model-dl-track"><div id="dl-bar-{id}" class="model-dl-bar" style="width:{initial_pct:.1}%"></div></div>
+                        <span id="dl-pct-{id}" class="model-dl-pct">{initial_pct:.0}%</span>
+                    </div>"#,
+                    id = m.id,
+                    safe_name = safe_name,
+                    btn_hidden = btn_hidden,
+                    bar_hidden = bar_hidden,
+                    initial_pct = initial_pct,
                 )
             } else {
                 String::new()
             };
+            let download_btn = download_controls;
 
             registered_models_html.push_str(&format!(
                 r#"<div class="flex items-center justify-between p-3 border-b border-[var(--border)] last:border-0">
@@ -49,7 +90,7 @@ pub fn render_model_manager_modal(models: &[ModelEntry]) -> String {
                             <span class="text-xs font-semibold truncate">{name}</span>
                             <span class="text-[9px] px-1.5 py-0.5 rounded-full bg-[var(--muted)] text-[var(--muted-foreground)] uppercase tracking-wider">{class_str}</span>
                         </div>
-                        <div class="text-[10px] text-[var(--muted-foreground)] truncate">{target_desc} &bull; <span class="{status_color} font-medium">{status_text}</span></div>
+                        <div class="text-[10px] text-[var(--muted-foreground)] truncate">{target_desc} &bull; <span id="dl-status-{id}" class="{status_color} font-medium">{status_text}</span></div>
                     </div>
                     <div class="flex items-center gap-2 flex-none">
                         {download_btn}
@@ -166,6 +207,109 @@ pub fn render_model_manager_modal(models: &[ModelEntry]) -> String {
                     if (c) c.value = modalityClass;
                     if (r) r.value = repo;
                 }}
+
+                // Track in-flight polls so we never start two pollers for the same model.
+                window.__bzmlModelPolls = window.__bzmlModelPolls || {{}};
+
+                async function startModelDownload(id, name) {{
+                    var btn = document.getElementById('dl-btn-' + id);
+                    // Guard: if already downloading (button hidden/disabled), ignore the extra click.
+                    if (btn && btn.dataset.busy === '1') return;
+                    if (btn) {{ btn.dataset.busy = '1'; btn.disabled = true; btn.style.display = 'none'; }}
+
+                    var progress = document.getElementById('dl-progress-' + id);
+                    if (progress) progress.style.display = 'flex';
+                    setModelProgress(id, 0);
+                    if (typeof showToast === 'function') showToast('Download started for ' + name + '...');
+
+                    try {{
+                        var res = await fetch('/api/v1/models/download/' + id, {{ method: 'POST' }});
+                        if (res.status === 409) {{
+                            // Already downloading/ready elsewhere — just attach the poller.
+                            pollModelStatus(id, name);
+                            return;
+                        }}
+                        if (!res.ok) {{
+                            var msg = await res.text();
+                            if (typeof showToast === 'function') showToast('Download failed: ' + msg, 'error');
+                            resetModelDownloadButton(id);
+                            return;
+                        }}
+                        pollModelStatus(id, name);
+                    }} catch (err) {{
+                        if (typeof showToast === 'function') showToast('Download error: ' + err.message, 'error');
+                        resetModelDownloadButton(id);
+                    }}
+                }}
+
+                function setModelProgress(id, pct) {{
+                    var bar = document.getElementById('dl-bar-' + id);
+                    var label = document.getElementById('dl-pct-' + id);
+                    var clamped = Math.max(0, Math.min(100, pct));
+                    if (bar) bar.style.width = clamped.toFixed(1) + '%';
+                    if (label) label.textContent = Math.round(clamped) + '%';
+                }}
+
+                function resetModelDownloadButton(id) {{
+                    var btn = document.getElementById('dl-btn-' + id);
+                    var progress = document.getElementById('dl-progress-' + id);
+                    if (btn) {{ btn.dataset.busy = ''; btn.disabled = false; btn.style.display = ''; }}
+                    if (progress) progress.style.display = 'none';
+                }}
+
+                function pollModelStatus(id, name) {{
+                    if (window.__bzmlModelPolls[id]) return; // already polling
+                    window.__bzmlModelPolls[id] = true;
+
+                    var tick = async function () {{
+                        try {{
+                            var res = await fetch('/api/v1/models/' + id + '/status');
+                            if (!res.ok) throw new Error('status ' + res.status);
+                            var s = await res.json();
+                            var statusEl = document.getElementById('dl-status-' + id);
+
+                            if (s.status === 'downloading') {{
+                                var pct = s.progress_pct || 0;
+                                setModelProgress(id, pct);
+                                if (statusEl) {{ statusEl.textContent = 'Downloading (' + pct.toFixed(1) + '%)'; statusEl.className = 'text-blue-400 font-medium'; }}
+                                setTimeout(tick, 700);
+                            }} else if (s.status === 'ready') {{
+                                setModelProgress(id, 100);
+                                if (statusEl) {{ statusEl.textContent = 'Ready'; statusEl.className = 'text-emerald-500 font-medium'; }}
+                                var progress = document.getElementById('dl-progress-' + id);
+                                if (progress) setTimeout(function () {{ progress.style.display = 'none'; }}, 800);
+                                window.__bzmlModelPolls[id] = false;
+                                if (typeof showToast === 'function') showToast((name || 'Model') + ' is ready.');
+                            }} else if (s.status === 'error' || s.status === 'missing') {{
+                                if (statusEl) {{ statusEl.textContent = s.status === 'error' ? 'Error' : 'Missing'; statusEl.className = 'text-red-500 font-medium'; }}
+                                resetModelDownloadButton(id);
+                                window.__bzmlModelPolls[id] = false;
+                                if (typeof showToast === 'function' && s.message) showToast('Download failed: ' + s.message, 'error');
+                            }} else {{
+                                // not_downloaded
+                                resetModelDownloadButton(id);
+                                window.__bzmlModelPolls[id] = false;
+                            }}
+                        }} catch (e) {{
+                            // Transient error — retry a couple of times then give up gracefully.
+                            setTimeout(tick, 1500);
+                        }}
+                    }};
+                    tick();
+                }}
+
+                // On modal open, resume polling for any model already mid-download so the bar keeps
+                // moving in real time even across modal reopens.
+                (function resumeActiveDownloads() {{
+                    document.querySelectorAll('[id^="dl-progress-"]').forEach(function (el) {{
+                        if (el.style.display !== 'none') {{
+                            var id = el.id.replace('dl-progress-', '');
+                            var btn = document.getElementById('dl-btn-' + id);
+                            if (btn) {{ btn.dataset.busy = '1'; btn.disabled = true; btn.style.display = 'none'; }}
+                            pollModelStatus(id, '');
+                        }}
+                    }});
+                }})();
             </script>
         </div>"##
     )

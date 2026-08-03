@@ -11,6 +11,7 @@ use super::components::{
     render_header_component, render_selection_bar_component, render_sidebar_component,
     render_skeleton_grid_component, render_toolbar_component,
 };
+use super::interactions::get_extended_scripts;
 use super::script::get_global_scripts;
 use super::styles::get_global_styles;
 
@@ -19,6 +20,7 @@ use super::styles::get_global_styles;
 pub fn render_index_page() -> String {
     let global_css = get_global_styles();
     let global_js = get_global_scripts();
+    let extended_js = get_extended_scripts();
 
     let header_html = render_header_component();
     let sidebar_html = render_sidebar_component();
@@ -86,12 +88,17 @@ pub fn render_index_page() -> String {
     </div>
 
     <!-- Toast Notification Container -->
-    <div id="toast-container" class="fixed bottom-6 right-6 z-50 space-y-3 pointer-events-none"></div>
+    <div id="toast-container" class="fixed bottom-6 right-6 space-y-3 pointer-events-none" style="z-index: 100;"></div>
 
     <!-- Floating Batch-Selection Action Bar -->
     {}
 
     <!-- Client-Side Interactive JavaScript Bundle -->
+    <script>
+        {}
+    </script>
+
+    <!-- Extended Interactions: modals, connection, upload, viewer, lineage, splash -->
     <script>
         {}
     </script>
@@ -103,6 +110,7 @@ pub fn render_index_page() -> String {
         toolbar_html,
         skeleton_html,
         selection_bar_html,
-        global_js
+        global_js,
+        extended_js
     )
 }

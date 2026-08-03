@@ -13,22 +13,24 @@ pub mod views;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use axum::Router;
 use axum::extract::{Request, State};
-use axum::http::{header, StatusCode};
+use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{delete, get, post};
-use axum::Router;
 use tower_http::cors::CorsLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
 // ---> CHANGED: Added the 4 model handlers to the imports here
 pub use handlers::{
-    add_model_handler, connect_bucket_handler, connection_status_handler, delete_asset_handler,
-    delete_model_handler, get_model_manager_handler, health_handler, index_handler,
-    lineage_handler, open_asset_handler, search_handler, sync_bucket_handler, transform_handler,
-    trigger_download_handler, update_settings_handler, upload_asset_handler,
+    activate_connection_handler, add_model_handler, connect_bucket_handler,
+    connection_status_handler, delete_asset_handler, delete_model_handler,
+    disconnect_connection_handler, get_model_manager_handler, get_settings_handler, health_handler,
+    index_handler, lineage_handler, list_connections_handler, list_models_json_handler,
+    model_status_handler, open_asset_handler, search_handler, sync_bucket_handler,
+    transform_handler, trigger_download_handler, update_settings_handler, upload_asset_handler,
 };
 pub use state::AppState;
 
@@ -58,9 +60,7 @@ pub async fn tauri_security_middleware(
         .headers()
         .get(header::COOKIE)
         .and_then(|c| c.to_str().ok())
-        .map_or(false, |cookie_str| {
-            cookie_str.contains(&format!("bzml_auth={secret_token}"))
-        });
+        .is_some_and(|cookie_str| cookie_str.contains(&format!("bzml_auth={secret_token}")));
 
     if has_valid_cookie {
         return Ok(next.run(req).await);
@@ -79,17 +79,17 @@ pub async fn tauri_security_middleware(
         })
     });
 
-    if let Some(token_in_url) = auth_token_in_url {
-        if token_in_url == secret_token {
-            let mut response = next.run(req).await;
-            let cookie_header = format!(
-                "bzml_auth={secret_token}; SameSite=Strict; HttpOnly; Path=/"
-            );
-            if let Ok(header_val) = cookie_header.parse() {
-                response.headers_mut().insert(header::SET_COOKIE, header_val);
-            }
-            return Ok(response);
+    if let Some(token_in_url) = auth_token_in_url
+        && token_in_url == secret_token
+    {
+        let mut response = next.run(req).await;
+        let cookie_header = format!("bzml_auth={secret_token}; SameSite=Strict; HttpOnly; Path=/");
+        if let Ok(header_val) = cookie_header.parse() {
+            response
+                .headers_mut()
+                .insert(header::SET_COOKIE, header_val);
         }
+        return Ok(response);
     }
 
     // Block unauthorized external browsers when running in Tauri desktop mode
@@ -97,7 +97,6 @@ pub async fn tauri_security_middleware(
 }
 
 /// Initializes and constructs the Axum application router with all handlers and middleware.
-#[must_use]
 pub fn create_router(app_state: AppState) -> Router {
     // The upload route needs a larger body limit than the default 2 MB. It is mounted on its own
     // sub-router with a dedicated `DefaultBodyLimit` so ordinary form posts keep the small default.
@@ -117,14 +116,31 @@ pub fn create_router(app_state: AppState) -> Router {
         // Provenance / lineage for an asset key.
         .route("/api/v1/lineage/{*key}", get(lineage_handler))
         .route("/api/v1/assets/{*key}", delete(delete_asset_handler))
-        .route("/api/v1/settings", post(update_settings_handler))
-        // Live bucket connection (connect without a .env file).
+        .route(
+            "/api/v1/settings",
+            get(get_settings_handler).post(update_settings_handler),
+        )
+        // Live bucket connection (connect without a .env file). Multiple connections supported.
         .route("/api/v1/connection", post(connect_bucket_handler))
         .route("/api/v1/connection/status", get(connection_status_handler))
+        .route("/api/v1/connections", get(list_connections_handler))
+        .route(
+            "/api/v1/connections/{id}/activate",
+            post(activate_connection_handler),
+        )
+        .route(
+            "/api/v1/connections/{id}",
+            delete(disconnect_connection_handler),
+        )
         // Model & API registry endpoints.
         .route("/api/v1/models", get(get_model_manager_handler))
+        .route("/api/v1/models/list", get(list_models_json_handler))
         .route("/api/v1/models/add", post(add_model_handler))
-        .route("/api/v1/models/download/{id}", post(trigger_download_handler))
+        .route(
+            "/api/v1/models/download/{id}",
+            post(trigger_download_handler),
+        )
+        .route("/api/v1/models/{id}/status", get(model_status_handler))
         .route("/api/v1/models/{id}", delete(delete_model_handler))
         .route("/health", get(health_handler))
         .merge(upload_router)
@@ -155,7 +171,7 @@ pub async fn start_server(
     let router = create_router(app_state);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let local_addr = listener.local_addr()?;
-    
+
     tracing::info!("BZML Axum Web Server listening on http://{local_addr}");
 
     axum::serve(listener, router).await?;

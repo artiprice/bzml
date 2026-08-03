@@ -299,6 +299,8 @@ def main() -> None:
     parser.add_argument("--prompt", required=True, help="AI prompt or instructions")
     parser.add_argument("--custom-endpoint", required=False, help="Custom API endpoint URL")
     parser.add_argument("--custom-api-key", required=False, help="Custom API key/token")
+    parser.add_argument("--model-name", required=False, help="Display name of the selected model")
+    parser.add_argument("--model-repo", required=False, help="HF repo id of the selected local model")
     parser.add_argument("--bucket", required=False, help="Override B2 bucket name for the record")
 
     args = parser.parse_args()

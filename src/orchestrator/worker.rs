@@ -8,14 +8,14 @@
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use tokio::process::Command;
 use tracing::info;
 
 use super::error::OrchestratorError;
 use super::native_ai;
-use super::types::WorkerResult;
+use super::types::{ModelSelection, ModelTarget, WorkerResult};
 use crate::config::WorkerConfig;
 use crate::domain::{Asset, AssetId, AssetKind, AssetMetadata, LineageRecord, TransformationKind};
 use crate::server::state::RuntimeKeys;
@@ -46,15 +46,57 @@ impl PythonGenblazeWorker {
         asset_id: &AssetId,
         transformation: TransformationKind,
         prompt: &str,
+        model: Option<&ModelSelection>,
     ) -> Result<WorkerResult, OrchestratorError> {
-        // 1. TIER 1: Native Rust Local AI Mode (Bypasses Python completely if no cloud keys present)
-        if !self.has_cloud_keys() {
-            info!("No Cloud API keys detected. Executing Native Rust Local AI (Candle + Gigatoken)...");
+        // Routing decision — this is what makes the *selected* model matter:
+        //   * an external-API model always goes to the cloud (Python) path, using that endpoint;
+        //   * a local Hugging Face model goes to the native local generator;
+        //   * with no explicit selection, fall back to "cloud if any keys are configured, else
+        //     native" (the previous behavior).
+        let use_cloud = match model {
+            Some(ModelSelection {
+                target: ModelTarget::ExternalApi { .. },
+                ..
+            }) => true,
+            Some(ModelSelection {
+                target: ModelTarget::LocalHuggingFace { .. },
+                ..
+            }) => false,
+            None => self.has_cloud_keys(),
+        };
+
+        // 1. TIER 1: Native Rust Local AI Mode (Bypasses Python completely)
+        if !use_cloud {
+            let model_label = model.map(|m| m.name.as_str());
+            match model_label {
+                Some(name) => info!(
+                    "Executing Native Rust Local AI with selected model '{name}' (Candle + Gigatoken)..."
+                ),
+                None => info!(
+                    "No model selected and no cloud keys — executing Native Rust Local AI (Candle + Gigatoken)..."
+                ),
+            }
 
             let start_instant = Instant::now();
+            // If a local Hugging Face model is selected and its weights are downloaded, hand its
+            // on-disk path to the native engine to attempt real Stable Diffusion inference; it falls
+            // back to the procedural synthesizer if the weights are absent or fail to load.
+            let local_model_path = match model {
+                Some(ModelSelection {
+                    target:
+                        ModelTarget::LocalHuggingFace {
+                            local_path: Some(path),
+                            ready: true,
+                            ..
+                        },
+                    ..
+                }) => Some(path.as_str()),
+                _ => None,
+            };
             let (file_bytes, width, height) = native_ai::generate_native_candle_image(
                 prompt,
                 transformation.as_str(),
+                local_model_path,
             )
             .map_err(|e| OrchestratorError::ExecutionFailed(e.to_string()))?;
 
@@ -64,6 +106,7 @@ impl PythonGenblazeWorker {
                 asset_id,
                 transformation,
                 prompt,
+                model_label,
                 file_bytes,
                 width,
                 height,
@@ -72,7 +115,15 @@ impl PythonGenblazeWorker {
         }
 
         // 2. TIER 2: Cloud Genblaze Mode (Launches Python worker for official Backblaze SDK)
-        info!("Cloud API keys detected. Launching Python Genblaze Cloud SDK Sandbox...");
+        match model {
+            Some(m) => info!(
+                "Launching Python Genblaze Cloud SDK with selected model '{}'...",
+                m.name
+            ),
+            None => {
+                info!("Cloud API keys detected. Launching Python Genblaze Cloud SDK Sandbox...")
+            }
+        }
 
         // Validate Python binary path existence (unless it's a system command like "python3")
         if !self.config.python_binary_path.exists() && !self.is_system_binary() {
@@ -99,16 +150,33 @@ impl PythonGenblazeWorker {
             .arg("--prompt")
             .arg(prompt);
 
-        // Safe Rust: передаем динамические ключи в окружение подпроцесса Python
+        // Pass the selected model down to the worker so it targets the right provider/endpoint and
+        // records the model in provenance.
+        if let Some(model) = model {
+            cmd.arg("--model-name").arg(&model.name);
+            match &model.target {
+                ModelTarget::ExternalApi {
+                    endpoint_url,
+                    api_key,
+                } => {
+                    cmd.arg("--custom-endpoint").arg(endpoint_url);
+                    if let Some(key) = api_key {
+                        cmd.arg("--custom-api-key").arg(key);
+                    }
+                }
+                ModelTarget::LocalHuggingFace { repo_id, .. } => {
+                    cmd.arg("--model-repo").arg(repo_id);
+                }
+            }
+        }
+
+        // Forward every configured runtime provider key to the Python subprocess environment.
+        // `env_pairs()` yields (ENV_VAR_NAME, value) for all non-empty keys, so this stays in sync
+        // with the full provider set (OpenAI, GMICloud, Replicate, ElevenLabs, Google, Runway,
+        // Luma, Stability) without needing per-key wiring here.
         if let Ok(keys) = self.runtime_keys.read() {
-            if let Some(ref key) = keys.openai_api_key {
-                cmd.env("OPENAI_API_KEY", key);
-            }
-            if let Some(ref token) = keys.replicate_api_token {
-                cmd.env("REPLICATE_API_TOKEN", token);
-            }
-            if let Some(ref key) = keys.elevenlabs_api_key {
-                cmd.env("ELEVENLABS_API_KEY", key);
+            for (name, value) in keys.env_pairs() {
+                cmd.env(name, value);
             }
         }
 
@@ -146,26 +214,34 @@ impl PythonGenblazeWorker {
 
     /// Helper checking whether active Cloud AI API keys are configured in system environment or runtime keys
     fn has_cloud_keys(&self) -> bool {
-        if let Ok(keys) = self.runtime_keys.read() {
-            if keys.openai_api_key.as_ref().map_or(false, |k| !k.is_empty())
-                || keys.elevenlabs_api_key.as_ref().map_or(false, |k| !k.is_empty())
-                || keys.replicate_api_token.as_ref().map_or(false, |k| !k.is_empty())
-            {
-                return true;
-            }
+        if let Ok(keys) = self.runtime_keys.read()
+            && keys.has_any()
+        {
+            return true;
         }
-        std::env::var("OPENAI_API_KEY").is_ok()
-            || std::env::var("ELEVENLABS_API_KEY").is_ok()
-            || std::env::var("REPLICATE_API_TOKEN").is_ok()
-            || std::env::var("GMI_API_KEY").is_ok()
+        // Any provider credential in the process environment also enables cloud generation.
+        [
+            "OPENAI_API_KEY",
+            "GMI_API_KEY",
+            "REPLICATE_API_TOKEN",
+            "ELEVENLABS_API_KEY",
+            "GEMINI_API_KEY",
+            "RUNWAYML_API_SECRET",
+            "LUMAAI_API_KEY",
+            "STABILITY_API_KEY",
+        ]
+        .iter()
+        .any(|var| std::env::var(var).is_ok_and(|v| !v.trim().is_empty()))
     }
 
     /// Constructs a fully qualified [`WorkerResult`] directly in Rust memory for Native Local AI
+    #[allow(clippy::too_many_arguments)]
     fn construct_native_worker_result(
         &self,
         parent_asset_id: &AssetId,
         transformation: TransformationKind,
         prompt: &str,
+        model_label: Option<&str>,
         file_bytes: Vec<u8>,
         width: u32,
         height: u32,
@@ -180,18 +256,31 @@ impl PythonGenblazeWorker {
         let child_asset_id = AssetId::new(&child_id_str)
             .map_err(|e| OrchestratorError::ExecutionFailed(e.to_string()))?;
 
-        let bucket_name = std::env::var("B2_BUCKET_NAME").unwrap_or_else(|_| "gendam-media-bucket".to_string());
+        let bucket_name =
+            std::env::var("B2_BUCKET_NAME").unwrap_or_else(|_| "gendam-media-bucket".to_string());
 
-        let ext = if transformation == TransformationKind::VideoTeaser5s { "mp4" } else { "png" };
+        let ext = if transformation == TransformationKind::VideoTeaser5s {
+            "mp4"
+        } else {
+            "png"
+        };
         let b2_key = format!("generated/{child_id_str}.{ext}");
         let filename = format!("{child_id_str}.{ext}");
-        let mime_type = if ext == "mp4" { "video/mp4" } else { "image/png" };
-        let kind = if ext == "mp4" { AssetKind::Video } else { AssetKind::Image };
+        let mime_type = if ext == "mp4" {
+            "video/mp4"
+        } else {
+            "image/png"
+        };
+        let kind = if ext == "mp4" {
+            AssetKind::Video
+        } else {
+            AssetKind::Image
+        };
 
         let content_length = file_bytes.len() as u64;
         let base64_content = BASE64_STANDARD.encode(&file_bytes);
 
-        let checksum_sha256 = format!("{:x}", simple_sha256_bytes(&file_bytes));
+        let checksum_sha256 = crate::util::sha256_hex(&file_bytes);
 
         let metadata = AssetMetadata::new(
             Some(width),
@@ -219,7 +308,12 @@ impl PythonGenblazeWorker {
             b2_bucket: bucket_name,
             b2_key,
             transformation_type: transformation,
-            ai_provider: "Native Rust Engine (Candle + Gigatoken)".to_string(),
+            // Record the chosen model in provenance so the lineage view shows what produced the
+            // asset. When a local model is selected we note it ran on the native engine.
+            ai_provider: match model_label {
+                Some(name) => format!("{name} (Native Rust Engine)"),
+                None => "Native Rust Engine (Candle + Gigatoken)".to_string(),
+            },
             prompt: prompt.to_string(),
             generated_at_unix_timestamp: now_timestamp,
             execution_latency_ms: latency_ms,
@@ -236,10 +330,6 @@ impl PythonGenblazeWorker {
 }
 
 /// Simple fast checksum computation helper
-fn simple_sha256_bytes(bytes: &[u8]) -> u128 {
-    bytes.iter().fold(0u128, |acc, &b| acc.wrapping_add(b as u128).wrapping_mul(31))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,17 +343,78 @@ mod tests {
             worker_timeout_secs: 5,
         };
 
-        let worker = PythonGenblazeWorker::new(config, Arc::new(RwLock::new(RuntimeKeys::default())));
+        let worker =
+            PythonGenblazeWorker::new(config, Arc::new(RwLock::new(RuntimeKeys::default())));
         let asset_id = AssetId::new("asset_test_01").unwrap();
 
+        // With no model selected and no cloud keys configured, execution routes to the native
+        // generator and succeeds, producing a real image asset (no Python process involved).
         let res = worker
             .execute_transformation(
                 &asset_id,
                 TransformationKind::Outpainting16x9,
                 "Test prompt",
+                None,
             )
             .await;
 
-        assert!(matches!(res, Err(OrchestratorError::InvalidPath(_))));
+        let worker_result = res.expect("native generation should succeed offline");
+        assert!(worker_result.asset.b2_key.starts_with("generated/"));
+        assert!(!worker_result.file_content_base64.is_empty());
+        assert!(worker_result.lineage.ai_provider.contains("Native"));
+        // Regression: the asset checksum must be a real 64-hex SHA-256 (the domain rejects anything
+        // else, which previously made generation fail with "Invalid Checksum").
+        assert_eq!(worker_result.asset.metadata.sha256_checksum.len(), 64);
+        assert!(
+            worker_result
+                .asset
+                .metadata
+                .sha256_checksum
+                .chars()
+                .all(|c| c.is_ascii_hexdigit())
+        );
+    }
+
+    #[tokio::test]
+    async fn selecting_local_model_routes_native_and_records_provenance() {
+        let config = WorkerConfig {
+            python_binary_path: PathBuf::from("/non_existent_dir/python_xyz"),
+            script_path: PathBuf::from("./adapters/python/genblaze_worker.py"),
+            worker_timeout_secs: 5,
+        };
+        let worker =
+            PythonGenblazeWorker::new(config, Arc::new(RwLock::new(RuntimeKeys::default())));
+        let asset_id = AssetId::new("asset_test_model").unwrap();
+
+        // A local Hugging Face model must route to the native generator (never the Python cloud
+        // path), regardless of cloud keys, and its name must be recorded in the provenance.
+        let selection = ModelSelection {
+            id: "mdl_test".to_string(),
+            name: "SDXL Turbo (Test)".to_string(),
+            target: ModelTarget::LocalHuggingFace {
+                repo_id: "stabilityai/sdxl-turbo".to_string(),
+                local_path: None,
+                ready: true,
+            },
+        };
+
+        let res = worker
+            .execute_transformation(
+                &asset_id,
+                TransformationKind::Outpainting16x9,
+                "A test prompt",
+                Some(&selection),
+            )
+            .await
+            .expect("local-model native generation should succeed");
+
+        assert!(res.asset.b2_key.starts_with("generated/"));
+        assert!(!res.file_content_base64.is_empty());
+        // The chosen model name is recorded in provenance.
+        assert!(
+            res.lineage.ai_provider.contains("SDXL Turbo (Test)"),
+            "provenance should record the selected model name, got: {}",
+            res.lineage.ai_provider
+        );
     }
 }

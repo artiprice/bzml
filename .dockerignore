@@ -1,0 +1,33 @@
+# Keep the Docker build context small and fast. The image only needs the prebuilt `bzml` binary
+# (copied into the context by CI) plus the Python worker adapters.
+
+# Rust build artifacts (huge)
+target/
+src-tauri/target/
+**/*.rs.bk
+
+# VCS / IDE / envs
+.git/
+.github/
+.gitignore
+.venv/
+venv/
+__pycache__/
+**/*.pyc
+
+# Local data, models, DB
+data/
+!data/.gitkeep
+
+# Secrets / local config (config comes from the container environment)
+.env
+
+# Desktop bundling assets not needed by the server image
+src-tauri/frontend-dist/
+src-tauri/icons/
+
+# Docs / misc
+docs/
+*.md
+LICENSE-*
+terraform/

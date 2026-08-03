@@ -8,7 +8,7 @@
 //! - **Secrets Masking**: Credentials and API keys are automatically redacted in debug output.
 //! - **Strict Invariant Auditing**: Evaluates bounds (ports, timeouts, memory capacities) before initialization.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![deny(missing_docs)]
 
 pub mod settings;

@@ -9,8 +9,8 @@ use super::error::BatcherError;
 use super::task::InferenceTask;
 use crate::config::CacheConfig;
 use crate::domain::{Asset, AssetId, TransformationKind};
-use crate::orchestrator::PythonGenblazeWorker;
-use crate::storage::SharedStorage;
+use crate::orchestrator::{ModelSelection, PythonGenblazeWorker};
+use crate::storage::{ConnectionRegistry, LocalStore};
 
 /// Thread-safe client handle for submitting tasks to the dynamic batcher actor.
 #[derive(Clone, Debug)]
@@ -27,7 +27,8 @@ impl DynamicBatcher {
     pub fn spawn(
         cache_config: &CacheConfig,
         worker: PythonGenblazeWorker,
-        storage: SharedStorage,
+        connections: ConnectionRegistry,
+        local_store: LocalStore,
     ) -> Self {
         let queue_capacity = cache_config.max_batch_size * 4;
         let (tx, rx) = mpsc::channel(queue_capacity);
@@ -36,7 +37,15 @@ impl DynamicBatcher {
         let batch_window_ms = cache_config.batch_window_ms;
 
         tokio::spawn(async move {
-            run_actor_loop(rx, max_batch_size, batch_window_ms, worker, storage).await;
+            run_actor_loop(
+                rx,
+                max_batch_size,
+                batch_window_ms,
+                worker,
+                connections,
+                local_store,
+            )
+            .await;
         });
 
         Self { tx }
@@ -48,9 +57,10 @@ impl DynamicBatcher {
         asset_id: AssetId,
         transformation: TransformationKind,
         prompt: impl Into<String>,
+        model: Option<ModelSelection>,
     ) -> Result<Asset, BatcherError> {
         let (response_tx, response_rx) = oneshot::channel();
-        let task = InferenceTask::new(asset_id, transformation, prompt, response_tx);
+        let task = InferenceTask::new(asset_id, transformation, prompt, model, response_tx);
 
         self.tx
             .try_send(task)
@@ -69,8 +79,9 @@ mod tests {
 
     use crate::config::{B2Config, WorkerConfig};
     use crate::domain::AssetKind;
-    use crate::server::state::{new_shared_storage, RuntimeKeys};
+    use crate::server::state::RuntimeKeys;
     use crate::storage::B2StorageClient;
+    use crate::storage::{ConnectionEntry, ConnectionRegistry};
 
     fn test_configs() -> (CacheConfig, WorkerConfig) {
         let cache_config = CacheConfig {
@@ -115,16 +126,32 @@ mod tests {
         let (cache_cfg, worker_cfg) = test_configs();
         let worker =
             PythonGenblazeWorker::new(worker_cfg, Arc::new(RwLock::new(RuntimeKeys::default())));
-        // No bucket connected: SharedStorage holds `None`.
-        let storage = new_shared_storage(None);
-        let batcher = DynamicBatcher::spawn(&cache_cfg, worker, storage);
+        // No bucket connected: an empty registry.
+        let connections = ConnectionRegistry::new();
+        let local_store = LocalStore::open(std::env::temp_dir().join(format!(
+                "bzml-batchtest-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            )))
+        .unwrap();
+        let batcher = DynamicBatcher::spawn(&cache_cfg, worker, connections, local_store);
 
         let asset_id = AssetId::new("test_asset_offline").unwrap();
         let result = batcher
-            .submit(asset_id.clone(), TransformationKind::Outpainting16x9, "Expand 16:9")
+            .submit(
+                asset_id.clone(),
+                TransformationKind::Outpainting16x9,
+                "Expand 16:9",
+                None,
+            )
             .await;
 
-        assert!(result.is_ok(), "offline generation must succeed: {result:?}");
+        assert!(
+            result.is_ok(),
+            "offline generation must succeed: {result:?}"
+        );
         let asset = result.unwrap();
         assert!(asset.id.as_str().starts_with(&format!("gen_{asset_id}_")));
         assert_eq!(asset.kind, AssetKind::Image);
@@ -144,14 +171,38 @@ mod tests {
         let (cache_cfg, worker_cfg) = test_configs();
         let worker =
             PythonGenblazeWorker::new(worker_cfg, Arc::new(RwLock::new(RuntimeKeys::default())));
-        let batcher = DynamicBatcher::spawn(&cache_cfg, worker, new_shared_storage(Some(storage)));
+        let connections = ConnectionRegistry::new();
+        connections.insert(ConnectionEntry {
+            id: ConnectionRegistry::id_for_bucket(storage.bucket_name()),
+            bucket_name: storage.bucket_name().to_string(),
+            endpoint_url: "s3.eu-central-003.backblazeb2.com".to_string(),
+            region: "eu-central-003".to_string(),
+            client: storage,
+        });
+        let local_store = LocalStore::open(std::env::temp_dir().join(format!(
+                "bzml-batchtest-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            )))
+        .unwrap();
+        let batcher = DynamicBatcher::spawn(&cache_cfg, worker, connections, local_store);
 
         let asset_id = AssetId::new("test_asset_001").unwrap();
         let result = batcher
-            .submit(asset_id.clone(), TransformationKind::Outpainting16x9, "Expand 16:9")
+            .submit(
+                asset_id.clone(),
+                TransformationKind::Outpainting16x9,
+                "Expand 16:9",
+                None,
+            )
             .await;
 
-        assert!(result.is_ok(), "expected successful worker execution: {result:?}");
+        assert!(
+            result.is_ok(),
+            "expected successful worker execution: {result:?}"
+        );
         let asset = result.unwrap();
 
         assert!(asset.id.as_str().starts_with(&format!("gen_{asset_id}_")));

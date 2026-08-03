@@ -198,4 +198,21 @@ mod tests {
         assert!(manager2.l1().get("asset_1").is_some());
         assert!(manager2.l1().get("asset_2").is_some());
     }
+
+    #[test]
+    fn test_cache_manager_missing_key_and_remove() {
+        let dir = tempdir().unwrap();
+        let manager = CacheManager::new(10, dir.path()).unwrap();
+
+        assert!(manager.get("nonexistent_key").unwrap().is_none());
+
+        let asset = create_test_asset("asset_rem");
+        manager.insert("rem_key", asset).unwrap();
+
+        assert!(manager.get("rem_key").unwrap().is_some());
+
+        manager.remove("rem_key").unwrap();
+        assert!(manager.get("rem_key").unwrap().is_none());
+        assert!(manager.l1().get("rem_key").is_none());
+    }
 }

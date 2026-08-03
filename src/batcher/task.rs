@@ -9,6 +9,7 @@ use std::fmt;
 use tokio::sync::oneshot;
 
 use crate::domain::{Asset, AssetId, TransformationKind};
+use crate::orchestrator::ModelSelection;
 
 /// Response type returned to the waiting HTTP handler via `oneshot::Receiver`.
 pub type TaskResponse = Result<Asset, String>;
@@ -21,6 +22,9 @@ pub struct InferenceTask {
     pub transformation: TransformationKind,
     /// Text prompt or AI parameters.
     pub prompt: String,
+    /// The user-selected model for this generation, if any (from the model registry). `None` means
+    /// "let the worker pick a default" (native procedural generator, or a default cloud provider).
+    pub model: Option<ModelSelection>,
     /// Oneshot channel sender to transmit the completed `Asset` or error back to the caller.
     pub response_tx: oneshot::Sender<TaskResponse>,
 }
@@ -32,12 +36,14 @@ impl InferenceTask {
         asset_id: AssetId,
         transformation: TransformationKind,
         prompt: impl Into<String>,
+        model: Option<ModelSelection>,
         response_tx: oneshot::Sender<TaskResponse>,
     ) -> Self {
         Self {
             asset_id,
             transformation,
             prompt: prompt.into(),
+            model,
             response_tx,
         }
     }

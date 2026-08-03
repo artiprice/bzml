@@ -27,14 +27,30 @@ pub fn render_header_component() -> String {
                 <span>Backblaze B2 Connected</span>
             </div>
 
+            <!-- Prominent Cloud API Keys / Settings Button (🔑) -->
+            <button id="cloud-api-keys-btn"
+                    type="button" 
+                    class="btn btn-outline text-xs px-3 py-1.5 flex items-center gap-1.5 shadow-xs hover:border-[var(--primary)] transition-all"
+                    aria-label="Cloud API Keys"
+                    title="Configure Cloud API Keys (OpenAI / Replicate)"
+                    onclick="openSettingsModal()"
+                    hx-get="/api/v1/settings"
+                    hx-target="body"
+                    hx-swap="beforeend"
+                    hx-on:htmx:before-request="var m=document.getElementById('settings-modal'); if(m) { m.classList.remove('hidden'); return false; }">
+                <svg class="w-3.5 h-3.5 text-[var(--primary)]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
+                <span class="font-medium">🔑 Cloud API Keys</span>
+            </button>
+
             <!-- Unified Model & API Manager Button (⚙️) -->
             <button type="button" 
-                    class="icon-btn" 
-                    aria-label="Model and API Settings" 
-                    title="Manage Local Models & Custom APIs" 
-                    hx-get="/api/v1/models" 
-                    hx-target="body" 
-                    hx-swap="beforeend">
+                    class="icon-btn"
+                    aria-label="Model and API Settings"
+                    title="Manage Local Models & Custom APIs"
+                    hx-get="/api/v1/models"
+                    hx-target="body"
+                    hx-swap="beforeend"
+                    hx-on:htmx:before-request="var m=document.getElementById('model-manager-modal'); if(m) m.remove();">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
             </button>
 
@@ -46,28 +62,7 @@ pub fn render_header_component() -> String {
         </div>
     </div>
 </header>
-
-<!-- Runtime Settings Modal -->
-<div id="settings-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-    <div class="surface-elevated rounded-xl max-w-md w-full p-6 relative">
-        <button onclick="document.getElementById('settings-modal').classList.add('hidden')" class="icon-btn absolute right-4 top-4">✕</button>
-        <h2 class="text-base font-semibold mb-1">Runtime Cloud API Settings</h2>
-        <p class="text-xs text-[var(--muted-foreground)] mb-4">Enter keys to dynamically toggle Backblaze Genblaze Cloud SDK without restarting server.</p>
-
-        <form hx-post="/api/v1/settings" hx-target="#settings-status" class="space-y-3">
-            <div>
-                <label class="block text-xs font-medium mb-1">OpenAI API Key (DALL-E 3 / Sora)</label>
-                <input type="password" name="openai_api_key" placeholder="sk-proj-..." class="field w-full px-3 py-2 text-xs rounded-md">
-            </div>
-            <div>
-                <label class="block text-xs font-medium mb-1">Replicate API Token (Optional)</label>
-                <input type="password" name="replicate_api_token" placeholder="r8_..." class="field w-full px-3 py-2 text-xs rounded-md">
-            </div>
-            <div id="settings-status"></div>
-            <button type="submit" class="btn btn-primary w-full py-2 text-xs">Save & Activate Cloud Mode</button>
-        </form>
-    </div>
-</div>"##
+"##
         .to_string()
 }
 
@@ -78,7 +73,10 @@ pub fn render_header_component() -> String {
 pub fn render_sidebar_component() -> String {
     r##"<aside class="sidebar">
     <div class="sidebar-connections">
-        <div class="sidebar-section">Connections</div>
+        <div class="sidebar-section flex items-center justify-between">
+            <span>Connections</span>
+            <span id="connection-status-badge" class="conn-badge conn-offline">Not connected</span>
+        </div>
         <div id="connection-list" class="sidebar-connections-scroll space-y-1"></div>
         <div class="px-3 py-3 border-t border-[var(--border)]">
             <button type="button" class="btn btn-outline w-full text-xs py-2" onclick="addConnection()">
@@ -86,9 +84,9 @@ pub fn render_sidebar_component() -> String {
                 <span>Add Connection</span>
             </button>
             <p class="text-[10px] text-[var(--muted-foreground)] mt-2 leading-relaxed">
-                Connections are stored locally in your browser. Switching the active connection
-                is a UI-side preview only — the running server still serves the single Backblaze
-                bucket configured in its own environment.
+                Connect directly to a Backblaze B2 bucket by entering its credentials — no
+                <code>.env</code> file required. The connection applies immediately to the running
+                server and is shared by the library and the generation engine.
             </p>
         </div>
     </div>
@@ -235,6 +233,16 @@ pub fn render_toolbar_component() -> String {
         </div>
 
         <div class="flex items-center gap-2">
+            <button id="generate-btn" type="button" class="btn btn-primary text-xs px-3 py-1.5" onclick="openGenerateModal()" title="Generate a new asset from a prompt">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z"/></svg>
+                <span>Generate</span>
+            </button>
+
+            <button id="upload-btn" type="button" class="btn btn-outline text-xs px-3 py-1.5" onclick="triggerUploadPicker()" title="Upload files to your bucket">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L7 8m4-4v12"/></svg>
+                <span>Upload</span>
+            </button>
+
             <button id="sync-bucket-btn" type="button" class="btn btn-outline text-xs px-3 py-1.5" onclick="syncFromBucket()" title="Scan the B2 bucket for objects not yet in the library">
                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
                 <span>Sync from B2</span>
@@ -326,7 +334,7 @@ pub fn render_asset_card_component(asset: &Asset) -> String {
     let size_kb = asset.metadata.content_length_bytes / 1024;
 
     // Dynamically generate the visual preview content based on asset kind.
-    // The `<img src="/api/v1/assets/open/...">` utilizes our server's redirect to automatically fetch 
+    // The `<img src="/api/v1/assets/open/...">` utilizes our server's redirect to automatically fetch
     // a secure, time-limited presigned B2 URL to display the private image directly in the UI.
     let thumbnail_content = match asset.kind {
         crate::domain::AssetKind::Image => format!(
@@ -381,9 +389,14 @@ pub fn render_asset_card_component(asset: &Asset) -> String {
                     data-b2-key="{b2_key}" onclick="copyToClipboard(this.dataset.b2Key, 'B2 Key')">
                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
             </button>
-            <a class="open-check" aria-label="Open asset" title="Open" target="_blank" rel="noopener noreferrer" href="/api/v1/assets/open/{b2_key}">
+            <button type="button" class="open-check" aria-label="Open asset" title="Open"
+                    onclick="const c=this.closest('.asset-card'); openViewer(c.dataset.b2Key, c.dataset.kind, c.dataset.filename)">
                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
-            </a>
+            </button>
+            <button type="button" class="open-check" aria-label="Properties &amp; lineage" title="Properties"
+                    onclick="const c=this.closest('.asset-card'); openLineage(encodeURI(c.dataset.b2Key))">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            </button>
             
             <!-- Dynamic Image / Video Preview -->
             {thumbnail_content}
@@ -395,10 +408,15 @@ pub fn render_asset_card_component(asset: &Asset) -> String {
         </div>
     </div>
 
-    <div class="list-actions">
-        <a class="icon-btn" aria-label="Open asset" title="Open" target="_blank" rel="noopener noreferrer" href="/api/v1/assets/open/{b2_key}">
+    <div class="list-actions" onmousedown="event.stopPropagation()">
+        <button type="button" class="icon-btn" aria-label="Open asset" title="Open"
+                onclick="const c=this.closest('.asset-card'); openViewer(c.dataset.b2Key, c.dataset.kind, c.dataset.filename)">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
-        </a>
+        </button>
+        <button type="button" class="icon-btn" aria-label="Properties &amp; lineage" title="Properties"
+                onclick="const c=this.closest('.asset-card'); openLineage(encodeURI(c.dataset.b2Key))">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        </button>
         <button type="button" class="icon-btn" aria-label="Copy B2 key" title="Copy B2 key"
                 data-b2-key="{b2_key}" onclick="copyToClipboard(this.dataset.b2Key, 'B2 Key')">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
@@ -425,6 +443,10 @@ pub fn render_asset_card_component(asset: &Asset) -> String {
             <option value="video_teaser_5s">Video Teaser (5s)</option>
             <option value="audio_voiceover">AI Voiceover</option>
             <option value="background_removal">Background Isolation</option>
+        </select>
+
+        <select name="model_id" class="field w-full text-xs px-3 py-2 rounded-md bzml-model-select">
+            <option value="">Default model (built-in engine)</option>
         </select>
 
         <button type="submit" class="btn btn-primary w-full py-2 px-4 text-xs tracking-wide">

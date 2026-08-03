@@ -25,11 +25,31 @@ document.addEventListener('DOMContentLoaded', () => {
     initSidebarToggle();
     initSidebarConnections();
     initFaqSection();
+    initSettingsModal();
     refreshGridState();
 });
 
-document.body.addEventListener('htmx:afterSwap', () => {
+document.body.addEventListener('htmx:afterSwap', (event) => {
     refreshGridState();
+    // Newly-swapped cards carry empty per-card model dropdowns; fill them.
+    if (typeof populateAllModelSelects === 'function') {
+        try { populateAllModelSelects(); } catch (e) { /* non-fatal */ }
+    }
+    // After a "Generate Variation" (POST /api/v1/transform), pop the resulting asset open so the
+    // user immediately sees the generated media.
+    try {
+        const path = (event.detail && event.detail.pathInfo && event.detail.pathInfo.requestPath) || '';
+        const verb = (event.detail && event.detail.requestConfig && event.detail.requestConfig.verb) || '';
+        if (path.indexOf('/api/v1/transform') !== -1 && verb.toLowerCase() === 'post') {
+            const el = event.detail && event.detail.target;
+            const card = el && el.classList && el.classList.contains('asset-card')
+                ? el
+                : (el && el.closest ? el.closest('.asset-card') : null);
+            if (card && card.dataset && card.dataset.b2Key && typeof openViewer === 'function') {
+                openViewer(card.dataset.b2Key, card.dataset.kind || 'image', card.dataset.filename || '');
+            }
+        }
+    } catch (e) { /* non-fatal */ }
 });
 
 // A successful hx-delete removes the card without going through setCardSelected, so the
@@ -42,6 +62,59 @@ document.body.addEventListener('htmx:afterRequest', (event) => {
     const card = trigger.closest('.asset-card');
     const id = card ? card.getAttribute('data-asset-id') : null;
     if (id) selectedAssetIds.delete(id);
+});
+
+/**
+ * Global error notifications for HTMX-driven actions (Generate Variation, Register Model, model
+ * downloads, deletes, etc.). When a request comes back non-2xx or fails to reach the server, show a
+ * toast describing the problem instead of silently swapping an error fragment into the page.
+ */
+function bzmlHtmxErrorMessage(event) {
+    const xhr = event.detail && event.detail.xhr;
+    const path = (event.detail && event.detail.pathInfo && event.detail.pathInfo.requestPath) || '';
+    // Prefer a human-readable message from the server response.
+    let serverMsg = '';
+    if (xhr && typeof xhr.responseText === 'string') {
+        const text = xhr.responseText.trim();
+        // If the server returned an HTML fragment, strip tags to get the gist; otherwise use as-is.
+        if (text && text.length < 400) {
+            serverMsg = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+        }
+    }
+    const status = xhr ? xhr.status : 0;
+
+    // Tailor the lead-in to the action based on the request path.
+    let action = 'Request failed';
+    if (path.includes('/models/add')) action = 'Could not register model';
+    else if (path.includes('/transform')) action = 'Generation failed';
+    else if (path.includes('/models/') && path.includes('/download')) action = 'Download failed';
+    else if (path.includes('/upload')) action = 'Upload failed';
+
+    let detail;
+    if (status === 0) {
+        detail = 'the server is unreachable. Is BZML running?';
+    } else if (status === 400) {
+        detail = serverMsg || 'the request was rejected (check the selected model or inputs).';
+    } else if (status === 404) {
+        detail = serverMsg || 'the requested item was not found.';
+    } else if (status === 409) {
+        detail = serverMsg || 'it already exists.';
+    } else if (status === 502 || status === 503) {
+        detail = serverMsg || 'the model or external API is unavailable or not connected.';
+    } else {
+        detail = serverMsg || ('HTTP ' + status + '.');
+    }
+    return action + ': ' + detail;
+}
+
+document.body.addEventListener('htmx:responseError', (event) => {
+    if (typeof showToast === 'function') showToast(bzmlHtmxErrorMessage(event), 'error');
+});
+
+document.body.addEventListener('htmx:sendError', (event) => {
+    if (typeof showToast === 'function') {
+        showToast('Network error: the server is unreachable. Is BZML running?', 'error');
+    }
 });
 
 /**
@@ -120,6 +193,14 @@ function initSelectionGestures() {
 
     grid.addEventListener('mousedown', (event) => {
         if (event.button !== 0) return;
+        // The per-row action bar (open / properties / copy / delete) and the variation form must
+        // never start a selection drag — otherwise a click on those buttons in compact (list) view
+        // gets swallowed as a row selection. The dedicated selection checkbox (`.select-check-list`)
+        // is intentionally NOT excluded here; it's handled as a trigger below.
+        if (event.target.closest('.list-actions, form') &&
+            !event.target.closest('.select-check-list')) {
+            return;
+        }
         if (event.target.closest('button, select, a')) return;
 
         const trigger = findTrigger(event.target);
@@ -399,7 +480,11 @@ async function submitBatchDelete() {
     const ids = Array.from(selectedAssetIds);
     if (ids.length === 0) return;
 
-    if (!window.confirm(`Delete ${ids.length} asset${ids.length === 1 ? '' : 's'}? This cannot be undone.`)) {
+    const confirmed = await showConfirmModal(
+        `Delete ${ids.length} asset${ids.length === 1 ? '' : 's'}? This cannot be undone.`,
+        { title: 'Delete assets', danger: true, confirmLabel: 'Delete' }
+    );
+    if (!confirmed) {
         return;
     }
 
@@ -647,6 +732,37 @@ function updateThemeIcon() {
     if (darkIcon) darkIcon.classList.toggle('hidden', !isDark);
 }
 
+/* === Settings & Cloud API Keys Modal === */
+
+function initSettingsModal() {
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            closeSettingsModal();
+        }
+    });
+}
+
+function openSettingsModal() {
+    const modal = document.getElementById('settings-modal');
+    if (modal) {
+        modal.classList.remove('hidden');
+        const input = modal.querySelector('input');
+        if (input) input.focus();
+    } else if (window.htmx) {
+        htmx.ajax('GET', '/api/v1/settings', {
+            target: 'body',
+            swap: 'beforeend'
+        });
+    }
+}
+
+function closeSettingsModal() {
+    const modal = document.getElementById('settings-modal');
+    if (modal) {
+        modal.classList.add('hidden');
+    }
+}
+
 /* === Sidebar Toggle (collapses on desktop, off-canvas overlay on mobile — see CSS) === */
 
 const SIDEBAR_HIDDEN_STORAGE_KEY = 'bzml-sidebar-hidden';
@@ -788,7 +904,7 @@ function addConnection() {
     setActiveConnection(id);
 }
 
-function removeConnection(id, event) {
+async function removeConnection(id, event) {
     if (event) event.stopPropagation();
 
     const connections = loadConnections();
@@ -796,7 +912,10 @@ function removeConnection(id, event) {
         showToast('At least one connection must remain.', 'error');
         return;
     }
-    if (!window.confirm('Remove this connection?')) return;
+    const confirmed = await showConfirmModal('Remove this connection?', {
+        title: 'Remove connection', danger: true, confirmLabel: 'Remove'
+    });
+    if (!confirmed) return;
 
     const remaining = connections.filter((c) => c.id !== id);
     saveConnections(remaining);

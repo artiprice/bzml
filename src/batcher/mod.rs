@@ -13,6 +13,7 @@
 #![deny(missing_docs)]
 
 pub mod actor;
+#[allow(clippy::module_inception)]
 pub mod batcher;
 pub mod error;
 pub mod task;

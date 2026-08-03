@@ -17,8 +17,8 @@ use bzml::cache::CacheManager;
 use bzml::config;
 use bzml::orchestrator::PythonGenblazeWorker;
 use bzml::server::state::RuntimeKeys;
-use bzml::server::{start_server, AppState};
-use bzml::storage::{new_shared_storage, B2StorageClient};
+use bzml::server::{AppState, start_server};
+use bzml::storage::{B2StorageClient, ConnectionEntry, ConnectionRegistry, LocalStore};
 
 type MainResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -66,25 +66,32 @@ async fn main() -> MainResult<()> {
         Err(e) => warn!("Failed to seed default models (non-fatal): {e}"),
     }
 
-    // Backblaze B2 is optional at boot: if credentials are present we connect immediately, otherwise
-    // the server still starts and a bucket can be connected live from the UI.
-    let initial_client = match B2StorageClient::new(&settings.b2) {
+    // Backblaze B2 is optional at boot: if credentials are present we register that bucket as the
+    // initial (active) connection; otherwise the server still starts and buckets can be connected
+    // live from the UI. Several buckets can be connected simultaneously via the registry.
+    let initial_entry = match B2StorageClient::new(&settings.b2) {
         Ok(client) => {
             info!(
-                "Backblaze B2 Storage Client connected to bucket '{}'",
+                "Backblaze B2 connected to bucket '{}' (initial active connection)",
                 client.bucket_name()
             );
-            Some(client)
+            Some(ConnectionEntry {
+                id: ConnectionRegistry::id_for_bucket(client.bucket_name()),
+                bucket_name: client.bucket_name().to_string(),
+                endpoint_url: settings.b2.endpoint_url.clone(),
+                region: settings.b2.region.clone(),
+                client,
+            })
         }
         Err(e) => {
             warn!(
                 "Starting without a Backblaze B2 connection ({e}). \
-                 Connect a bucket from the UI to enable remote storage."
+                 Connect one or more buckets from the UI to enable remote storage."
             );
             None
         }
     };
-    let shared_storage = new_shared_storage(initial_client);
+    let connections = ConnectionRegistry::with_initial(initial_entry);
 
     // Initialize shared container for dynamic runtime API keys.
     let runtime_keys = Arc::new(RwLock::new(RuntimeKeys::default()));
@@ -93,11 +100,33 @@ async fn main() -> MainResult<()> {
     let worker_orchestrator =
         PythonGenblazeWorker::new(settings.worker.clone(), runtime_keys.clone());
 
-    // Spawn dynamic batcher actor, sharing the same hot-swappable storage handle.
+    // On-disk fallback store (offline generation + viewing + provenance when no bucket is
+    // connected). Rooted next to the L2 cache DB, under `<data>/local_assets`.
+    let local_assets_root = settings
+        .cache
+        .l2_disk_path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("data"))
+        .join("local_assets");
+    let local_store = LocalStore::open(&local_assets_root).map_err(|e| {
+        error!(
+            "Failed to initialize local asset store at '{}': {e}",
+            local_assets_root.display()
+        );
+        Box::<dyn std::error::Error + Send + Sync>::from(e)
+    })?;
+    info!(
+        "Local asset store ready at '{}'",
+        local_assets_root.display()
+    );
+
+    // Spawn dynamic batcher actor, sharing the same connection registry (uploads target the active
+    // connection at flush time) and the local store (offline fallback).
     let dynamic_batcher = DynamicBatcher::spawn(
         &settings.cache,
         worker_orchestrator.clone(),
-        shared_storage.clone(),
+        connections.clone(),
+        local_store.clone(),
     );
     info!(
         "Dynamic Request Aggregator actor spawned (Window: {}ms, Max Batch Size: {})",
@@ -108,7 +137,8 @@ async fn main() -> MainResult<()> {
         settings,
         cache_manager,
         dynamic_batcher,
-        shared_storage,
+        connections,
+        local_store,
         worker_orchestrator,
         runtime_keys,
         None,

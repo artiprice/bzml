@@ -19,5 +19,5 @@ pub mod worker;
 
 pub use downloader::ModelDownloader;
 pub use error::OrchestratorError;
-pub use types::WorkerResult;
+pub use types::{ModelSelection, ModelTarget, WorkerResult};
 pub use worker::PythonGenblazeWorker;

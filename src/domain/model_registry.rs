@@ -139,3 +139,60 @@ impl ModelEntry {
         Ok(trimmed.to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_model_class_parsing_display_and_serde() {
+        let classes = [
+            (ModelClass::TextToImage, "text_to_image"),
+            (ModelClass::ImageToImage, "image_to_image"),
+            (ModelClass::ImageToVideo, "image_to_video"),
+            (ModelClass::TextToSpeech, "text_to_speech"),
+            (ModelClass::VideoToText, "video_to_text"),
+        ];
+
+        for (class, str_repr) in classes {
+            assert_eq!(class.as_str(), str_repr);
+            assert_eq!(class.to_string(), str_repr);
+
+            let parsed: ModelClass = str_repr.parse().unwrap();
+            assert_eq!(parsed, class);
+
+            let json = serde_json::to_string(&class).unwrap();
+            assert_eq!(json, format!("\"{str_repr}\""));
+            let restored: ModelClass = serde_json::from_str(&json).unwrap();
+            assert_eq!(restored, class);
+        }
+
+        // Test alternative aliases (kebab-case, tts, vtt)
+        assert_eq!(
+            "text-to-image".parse::<ModelClass>().unwrap(),
+            ModelClass::TextToImage
+        );
+        assert_eq!(
+            "tts".parse::<ModelClass>().unwrap(),
+            ModelClass::TextToSpeech
+        );
+        assert_eq!(
+            "vtt".parse::<ModelClass>().unwrap(),
+            ModelClass::VideoToText
+        );
+
+        assert!("unknown_class".parse::<ModelClass>().is_err());
+    }
+
+    #[test]
+    fn test_model_entry_name_validation() {
+        assert!(ModelEntry::validate_name("").is_err());
+        assert!(ModelEntry::validate_name("   ").is_err());
+
+        let long_name = "a".repeat(65);
+        assert!(ModelEntry::validate_name(&long_name).is_err());
+
+        let valid = ModelEntry::validate_name("  Flux.1 Schnell  ").unwrap();
+        assert_eq!(valid, "Flux.1 Schnell");
+    }
+}

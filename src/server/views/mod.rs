@@ -8,6 +8,7 @@
 
 pub mod components;
 pub mod index;
+pub mod interactions;
 pub mod lineage;
 pub mod models;
 pub mod script;
@@ -20,6 +21,7 @@ pub use components::{
     render_skeleton_grid_component, render_toolbar_component,
 };
 pub use index::render_index_page;
+pub use interactions::get_extended_scripts;
 pub use lineage::{render_lineage_graph_modal, render_lineage_record_card};
 pub use models::render_model_manager_modal;
 pub use script::get_global_scripts;

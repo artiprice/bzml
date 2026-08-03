@@ -1,0 +1,91 @@
+name: Release
+
+# Owns the release/tagging lifecycle and its invariants. Runs only on version tags (vX.Y.Z).
+#
+# Guarantees enforced here:
+#   * the pushed tag `vX.Y.Z` matches the `version` in Cargo.toml (no mislabeled releases),
+#   * the tag is a valid SemVer,
+#   * pre-release tags (e.g. v1.2.0-rc.1) are marked as GitHub pre-releases automatically,
+#   * a changelog section for the version (if CHANGELOG.md has one) is used as the release body.
+#
+# The heavy cross-platform binary + Docker packaging lives in build.yml (also triggered by the tag);
+# this workflow is the gate that makes tagging safe and consistent.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  validate-version:
+    name: Validate tag ↔ Cargo.toml
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.parse.outputs.version }}
+      is_prerelease: ${{ steps.parse.outputs.is_prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse and validate version
+        id: parse
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF#refs/tags/}"
+          VERSION="${TAG#v}"
+          echo "Tag:          $TAG"
+          echo "Tag version:  $VERSION"
+
+          # 1. Must be valid SemVer (X.Y.Z with optional -prerelease and +build).
+          SEMVER_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'
+          if [[ ! "$VERSION" =~ $SEMVER_RE ]]; then
+            echo "::error::Tag '$TAG' is not valid SemVer (expected vMAJOR.MINOR.PATCH)."
+            exit 1
+          fi
+
+          # 2. Must match Cargo.toml's version exactly.
+          CARGO_VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/version *= *"([^"]+)".*/\1/')"
+          echo "Cargo.toml:   $CARGO_VERSION"
+          if [[ "$VERSION" != "$CARGO_VERSION" ]]; then
+            echo "::error::Tag version '$VERSION' does not match Cargo.toml version '$CARGO_VERSION'. Bump Cargo.toml (and Cargo.lock) before tagging."
+            exit 1
+          fi
+
+          # 3. Detect pre-release (contains a hyphen after the patch number).
+          if [[ "$VERSION" == *-* ]]; then
+            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Extract changelog section (if present)
+        id: changelog
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.parse.outputs.version }}"
+          if [ -f CHANGELOG.md ]; then
+            # Grab the block under "## [VERSION]" up to the next "## [" header.
+            awk -v ver="$VERSION" '
+              $0 ~ "^## \\[" ver "\\]" {capture=1; next}
+              capture && $0 ~ "^## \\[" {capture=0}
+              capture {print}
+            ' CHANGELOG.md > release_body.md || true
+          fi
+          if [ ! -s release_body.md ]; then
+            echo "No CHANGELOG.md section for $VERSION; release notes will be auto-generated." > release_body.md
+          fi
+          echo "path=release_body.md" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: BZML ${{ github.ref_name }}
+          body_path: ${{ steps.changelog.outputs.path }}
+          prerelease: ${{ steps.parse.outputs.is_prerelease }}
+          draft: false
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -4,9 +4,9 @@
 
 #![forbid(unsafe_code)]
 
+use axum::Json;
 use axum::extract::State;
 use axum::response::IntoResponse;
-use axum::Json;
 use serde::Serialize;
 
 use crate::server::state::AppState;

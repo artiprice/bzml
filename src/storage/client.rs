@@ -9,10 +9,10 @@ use std::time::Duration;
 
 use aws_config::BehaviorVersion;
 use aws_credential_types::Credentials;
+use aws_sdk_s3::Client as S3Client;
 use aws_sdk_s3::config::{Builder as S3ConfigBuilder, Region};
 use aws_sdk_s3::presigning::PresigningConfig;
 use aws_sdk_s3::primitives::ByteStream;
-use aws_sdk_s3::Client as S3Client;
 
 use super::error::StorageError;
 use crate::config::B2Config;
@@ -217,15 +217,7 @@ impl B2StorageClient {
             .key(key)
             .send()
             .await
-            .map_err(|e| {
-                let err_str = e.to_string();
-                if err_str.contains("NoSuchKey") || err_str.contains("NotFound") || err_str.contains("404")
-                {
-                    StorageError::ObjectNotFound(key.to_string())
-                } else {
-                    StorageError::S3ApiError(format!("GetObject failed for key '{key}': {err_str}"))
-                }
-            })?;
+            .map_err(|e| map_get_object_error(key, e))?;
 
         let content_type = response
             .content_type()
@@ -295,10 +287,10 @@ impl B2StorageClient {
                 .map_err(|e| StorageError::S3ApiError(format!("ListObjectsV2 failed: {e}")))?;
 
             for obj in response.contents() {
-                if let Some(key) = obj.key() {
-                    if !key.ends_with(".lineage.json") {
-                        keys.push(key.to_string());
-                    }
+                if let Some(key) = obj.key()
+                    && !key.ends_with(".lineage.json")
+                {
+                    keys.push(key.to_string());
                 }
             }
 
@@ -357,6 +349,40 @@ impl std::fmt::Debug for B2StorageClient {
         f.debug_struct("B2StorageClient")
             .field("bucket_name", &self.bucket_name)
             .finish()
+    }
+}
+
+/// Maps a `GetObject` SDK error to a [`StorageError`], reliably detecting "not found".
+///
+/// String-matching the top-level error message is fragile — the AWS SDK nests the real error kind,
+/// and S3-compatible backends like Backblaze B2 vary in how they report a missing object (sometimes
+/// `NoSuchKey`, sometimes a bare `404`/`NotFound`). This inspects the typed service error first
+/// (`is_no_such_key`), then the raw error code, then falls back to substring checks — so a
+/// genuinely-absent object is classified as [`StorageError::ObjectNotFound`] (→ 404) rather than a
+/// generic API error (→ 502). Generic over the raw response type so it needs no extra dependency.
+fn map_get_object_error<R: std::fmt::Debug + Send + Sync + 'static>(
+    key: &str,
+    err: aws_sdk_s3::error::SdkError<aws_sdk_s3::operation::get_object::GetObjectError, R>,
+) -> StorageError {
+    use aws_sdk_s3::error::ProvideErrorMetadata;
+
+    // Prefer the raw error code (works even for unmodeled 404s from S3-compatible backends).
+    let code = err.code().map(str::to_string);
+    let service_err = err.into_service_error();
+    if service_err.is_no_such_key() {
+        return StorageError::ObjectNotFound(key.to_string());
+    }
+    if let Some(code) = code
+        && (code == "NoSuchKey" || code == "NotFound" || code == "404")
+    {
+        return StorageError::ObjectNotFound(key.to_string());
+    }
+
+    let err_str = service_err.to_string();
+    if err_str.contains("NoSuchKey") || err_str.contains("NotFound") || err_str.contains("404") {
+        StorageError::ObjectNotFound(key.to_string())
+    } else {
+        StorageError::S3ApiError(format!("GetObject failed for key '{key}': {err_str}"))
     }
 }
 

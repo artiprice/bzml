@@ -31,10 +31,10 @@ pub async fn delete_asset_handler(
 
     // Best-effort remote delete only when a bucket is connected; the cache removal above is the
     // source of truth for what the library shows.
-    if let Some(storage) = state.storage() {
-        if let Err(e) = storage.delete_object(&key).await {
-            warn!("B2 object delete failed for '{key}' (local cache entry already removed): {e}");
-        }
+    if let Some(storage) = state.storage()
+        && let Err(e) = storage.delete_object(&key).await
+    {
+        warn!("B2 object delete failed for '{key}' (local cache entry already removed): {e}");
     }
 
     StatusCode::OK.into_response()

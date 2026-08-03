@@ -1,0 +1,34 @@
+[package]
+name = "bzml-desktop"
+version = "0.1.0"
+description = "BZML Engine — Tauri desktop shell embedding the Axum server"
+authors = ["artiprice <artiprice+backblaze@gmail.com>"]
+edition = "2024"
+license = "Apache-2.0"
+
+# Shared library consumed by both the desktop binary (main.rs) and mobile entry points.
+# The binary calls `bzml_desktop_lib::run()`, so the lib name is fixed accordingly.
+[lib]
+name = "bzml_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# The BZML engine core (workspace sibling): server, cache, storage, batcher, orchestrator.
+bzml = { path = ".." }
+
+tauri = { version = "2", features = [] }
+
+# Async runtime + server plumbing used by the embedded-server bootstrap in lib.rs.
+tokio = { version = "1.53", features = ["full"] }
+axum = { version = "0.8", features = ["macros", "form", "multipart"] }
+uuid = { version = "1.10", features = ["v4"] }
+tracing = "0.1"
+
+[features]
+# Enable custom-protocol feature flag (no-op in Tauri v2, preserved for backward compatibility)
+custom-protocol = []
+
+
