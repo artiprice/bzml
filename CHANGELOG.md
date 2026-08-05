@@ -136,8 +136,6 @@ extracts the body of the matching section as the GitHub Release notes.
   now keeps current files forever and cleans superseded versions after 30 days.
 - Server port bounds validation (port `0` is rejected).
 
-## [0.1.0] - 2026-01-01
-
 ### Added
 - Initial BZML engine: Axum server, multi-tier cache (quick_cache + fjall), Backblaze B2 storage
   client, dynamic request batcher, Python worker orchestration, HTMX UI, and model registry.
